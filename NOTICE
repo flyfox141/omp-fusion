@@ -1,0 +1,12 @@
+omp-model-fusion
+Copyright 2026 omp-model-fusion contributors
+
+This product includes software derived from dsh-model-fusion
+(https://github.com/aa2246740/dsh-model-fusion), Copyright aa2246740,
+licensed under the Apache License, Version 2.0.
+
+The derived modules in src/core and src/host cover task state, contracts,
+evidence, review, usage accounting, workspace snapshots, exploration,
+acceptance checks and workflow rules. These modules have been adapted for
+omp. This distribution also includes the omp extension, model routing,
+session integration, tool handling and user interface.
