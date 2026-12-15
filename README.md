@@ -32,7 +32,11 @@ Try this in an empty working directory.
 
 ## How it works
 
-Delegation is a Lead decision. The Lead can handle small changes directly or use OMP's other agents. The bundled `fusion-sidekick` can edit files and run commands with OMP permissions. Avoid editing the same files concurrently. Use `/fusion history` and `/fusion log` to inspect its work, or `/fusion restart` to request a fresh worker on the next dispatch.
+The Lead normally hands implementation and tests to the same Sidekick, then reviews the result. With Astra, Fable or Opus as Lead, Flash workers get more detailed examples and algorithm steps. GLM, Kimi and MiniMax workers choose their own implementation within the agreed interface and checks. Flash takes priority when both names match.
+
+Fusion can pause the Lead's first project `write` or `edit` once per request to suggest delegation. For small edits or explicit Lead-only work, the Lead can proceed on the next turn once the worker stops. While the Sidekick is working, Fusion blocks native project edits by the Lead, duplicate Sidekick dispatches and `/fusion restart`. Shell and eval writes rely on the Lead following the same rule. Planning documents and agent messages remain available.
+
+The bundled `fusion-sidekick` can edit files and run commands with OMP permissions. Use `/fusion history` and `/fusion log` to inspect its work, or `/fusion restart` when idle to request a fresh worker on the next dispatch.
 
 Unset roles fall back from `lead` to `task` and from `sidekick` to `smol`. Use `/fusion sidekick` to change just the worker before dispatch. Optional cache keepalive is off by default and limited to supported Magpie models. It can incur additional charges.
 

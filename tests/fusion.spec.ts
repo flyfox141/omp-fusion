@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest'
-import { host } from './host.js'
+import { host, roles } from './host.js'
 import fusion from '../src/index.js'
 it.each(['session_switch', 'session_tree', 'session_branch', 'session_shutdown', 'off'])(
   'ignores the old picker after %s',
@@ -59,6 +59,55 @@ it.each(['failed', 'aborted', 'tool error'])('discards a provisional partner on 
   h.emit('session_start')
   expect(h.prompt().join(' ')).toContain('agent://Original')
 })
+const leads = ['codex/gpt-6.3-astra', 'devin/claude-fable-5-2', 'devin/claude-opus-5-5']
+const independent = ['group/glm-5.4', 'kimi/k3.1-pro', 'group/minimax-m4']
+const flash = [
+  'group/deepseek-v4.1-flash',
+  'zcode/GLM-5.3-Flash',
+  'minimax-code/MiniMax-M3.1-Flash',
+  'workbuddy/hy4flash-free',
+]
+for (const lead of leads) {
+  it.each([...independent, ...flash])(`selects one brief for ${lead} and %s`, async (worker) => {
+    const h = setup()
+    h.models.push({ provider: 'magpie', id: lead }, { provider: 'magpie', id: worker })
+    roles.lead = 'magpie/' + lead + ':high'
+    roles.sidekick = 'magpie/' + worker + ':low'
+    await h.enter()
+    h.spawn()
+    h.end({ async: { jobId: 'Partner42' } })
+    const [hostPrompt, brief] = h.prompt()
+    expect(hostPrompt).toBe('host')
+    expect(brief).toContain('agent://Partner42')
+    expect(brief.includes('verified files and symbols')).toBe(flash.includes(worker))
+    expect(brief.includes('locate the code')).toBe(independent.includes(worker))
+    expect(brief).not.toContain('compatibility rules')
+  })
+}
+it('uses resolved alias targets and drops stale guidance on switches', async () => {
+  const h = setup()
+  h.models.push({ provider: 'magpie', id: leads[0] }, { provider: 'magpie', id: flash[0] })
+  Object.assign(roles, {
+    lead: '@primary',
+    primary: 'magpie/' + leads[0],
+    sidekick: '@glm',
+    glm: 'magpie/' + flash[0],
+  })
+  await h.enter()
+  expect(h.prompt()[1]).toContain('verified files and symbols')
+  roles.sidekick = 'magpie/worker'
+  expect(h.prompt()[1]).toContain('compatibility rules')
+  roles.lead = 'magpie/lead'
+  roles.sidekick = '@glm'
+  expect(h.prompt()[1]).toContain('compatibility rules')
+  roles.lead = 'missing/model'
+  expect(h.prompt()).toBeUndefined()
+  roles.lead = '@primary'
+  for (const model of [h.model, { provider: 'orchestrator', id: 'auto' }]) {
+    await h.setModel(model)
+    expect(h.prompt()?.join(' ') ?? '').not.toContain('Fusion is enabled')
+  }
+})
 function setup() {
   const h = host()
   fusion(h.pi)
@@ -71,8 +120,119 @@ function setup() {
   const prompt = () => h.emit('before_agent_start', { systemPrompt: ['host'] })?.systemPrompt
   const end = (details: object, isError = false) =>
     h.emit('tool_execution_end', { toolCallId: 'c', toolName: 'task', result: { details }, isError })
-  return { ...h, command, spawn, prompt, end }
+  const projectWrite = () => h.emit('tool_call', { toolName: 'write', input: { path: 'src/a.cpp' } })
+  return { ...h, command, spawn, prompt, end, projectWrite }
 }
+
+it.each([true, false])(
+  'preserves the first reminder after reviewer and wait, history=%s',
+  async (history) => {
+    const h = setup()
+    await h.command()
+    if (history) h.pi.appendEntry('omp-fusion-lite.child', { id: 'Partner42', sidekick: 'magpie/worker' })
+    await h.emit('session_start')
+    h.prompt()
+    h.emit('turn_start')
+    h.emit('message_start', { message: { role: 'user' } })
+    h.end({ async: { jobId: 'Review' }, progress: [{ index: 0, agent: 'reviewer', id: 'Review' }] })
+    h.emit('turn_start')
+    h.spawn(0, 'reviewer')
+    await h.emit('tool_call', { toolName: 'wait', input: {} })
+    h.emit('tool_result', { toolName: 'wait', input: {}, content: [] })
+    h.emit('turn_start')
+    expect(
+      h.emit('tool_call', { toolName: 'edit', input: { paths: ['docs/plans/p.md', 'agent://Review'] } }),
+    ).toBeUndefined()
+    expect(h.projectWrite()).toMatchObject({
+      block: true,
+      reason: expect.stringContaining(history ? 'agent://Partner42' : 'fusion-sidekick'),
+    })
+    expect(
+      h.emit('tool_call', { toolName: 'edit', input: { paths: ['docs/plans/p.md', 'src/b.cpp'] } }).block,
+    ).toBe(true)
+    h.emit('turn_start')
+    expect(h.projectWrite()).toBeUndefined()
+    h.emit('message_start', { message: { role: 'user' } })
+    expect(h.projectWrite().block).toBe(true)
+  },
+)
+
+it('does not count an unmatched receipt or failed first message as a handoff', async () => {
+  const h = setup()
+  await h.command()
+  h.spawn()
+  h.end({ progress: [{ index: 0, agent: 'reviewer', id: 'Review' }] })
+  expect(h.projectWrite()?.block).toBe(true)
+  h.spawn()
+  h.end({ async: { jobId: 'Partner42' } })
+  h.emit('turn_start')
+  h.emit('message_start', { message: { role: 'user' } })
+  h.emit('tool_result', { toolName: 'write', input: { path: 'agent://Partner42' }, isError: true })
+  expect(h.projectWrite()?.reason).toContain('agent://Partner42')
+})
+
+it('redirects the whole first edit batch once per request, without trapping the Lead', async () => {
+  const h = setup()
+  const write = (path: string) => h.emit('tool_call', { toolName: 'write', input: { path } })
+  expect(write('src/a.cpp')).toBeUndefined()
+  await h.command()
+  for (const path of ['agent://Reviewer', 'local://design.md', 'docs/superpowers/plans/design.md'])
+    expect(write(path)).toBeUndefined()
+  expect(
+    h.emit('tool_call', { toolName: 'edit', input: { paths: ['docs/plans/a.md', 'tests/test.cpp'] } }).reason,
+  ).toContain('fusion-sidekick')
+  expect(write('src/a.cpp').block).toBe(true)
+  h.emit('turn_start')
+  expect(write('src/a.cpp')).toBeUndefined()
+  h.emit('message_start', { message: { role: 'user' } })
+  expect(write('src/b.cpp').block).toBe(true)
+  await h.command('off')
+  expect(write('src/b.cpp')).toBeUndefined()
+})
+
+it('protects a running writer and redirects subsequent requests to the existing partner', async () => {
+  const h = setup()
+  await h.command()
+  const edit = () => h.emit('tool_call', { toolName: 'edit', input: { path: 'tests/test.cpp' } })
+  h.spawn()
+  expect(edit().block).toBe(true)
+  h.end({ async: { jobId: 'Builder' } })
+  h.running.push({ type: 'task', agentId: 'Builder' })
+  h.emit('turn_start')
+  expect(edit().block).toBe(true)
+  h.running.length = 0
+  expect(edit()).toBeUndefined()
+  h.emit('message_start', { message: { role: 'user' } })
+  expect(edit().reason).toContain('agent://Builder')
+  h.emit('tool_result', { toolName: 'write', input: { path: 'agent://Builder' }, content: [], isError: true })
+  h.emit('turn_start')
+  expect(edit()).toBeUndefined()
+})
+
+it('allows takeover after a failed dispatch and skips the reminder without task access', async () => {
+  const h = setup()
+  await h.command()
+  const edit = () => h.emit('tool_call', { toolName: 'edit', input: { path: 'app.ts' } })
+  h.spawn()
+  h.end({}, true)
+  expect(edit()).toBeUndefined()
+  h.emit('message_start', { message: { role: 'user' } })
+  await h.pi.setActiveTools(['edit'])
+  expect(edit()).toBeUndefined()
+})
+it('permits direct work offline and when the worker disappears', async () => {
+  const h = setup()
+  await h.command()
+  process.argv.push('--offline')
+  try {
+    expect(h.spawn().block).toBe(true)
+    expect(h.projectWrite()).toBeUndefined()
+  } finally {
+    process.argv.pop()
+  }
+  h.models.pop()
+  expect(h.projectWrite()).toBeUndefined()
+})
 it('lets Sidekick report to its Lead but not wake or spawn other agents', () => {
   const h = setup()
   Object.assign(h.ctx.agent, { kind: 'sub', name: 'fusion-sidekick', parentId: 'Main' })
@@ -165,6 +325,68 @@ it('binds only the second item in a mixed dispatch and ignores duplicate progres
   await h.command('status')
   expect(h.ctx.ui.notify.mock.calls.at(-1)?.[0]).toContain('magpie/actual')
 })
+it('reserves the first writer across a batch and concurrent calls until delivery', async () => {
+  const h = setup()
+  await h.command()
+  expect(h.spawn().model).toEqual(['magpie/worker'])
+  expect(h.spawn(1)?.block).toBe(true)
+  expect(h.spawn(2, 'reviewer')).toBeUndefined()
+  const other = () =>
+    h.emit('before_subagent_spawn', { agent: 'fusion-sidekick', parentToolCallId: 'd', itemIndex: 0 })
+  expect(other()?.block).toBe(true)
+  const row = { index: 0, agent: 'fusion-sidekick', id: 'First', status: 'running' }
+  h.emit('tool_execution_update', {
+    toolName: 'task',
+    toolCallId: 'c',
+    partialResult: { details: { progress: [row] } },
+  })
+  await h.command('restart')
+  expect(h.prompt()[1]).toContain('agent://First')
+  h.running.push({ type: 'task', agentId: 'First' })
+  h.end({ async: { jobId: 'First' }, progress: [row, { ...row, index: 1, id: 'Second' }] })
+  expect(other()?.block).toBe(true)
+  expect(h.prompt()[1]).toContain('agent://First')
+  h.running.length = 0
+  expect(other().model).toEqual(['magpie/worker'])
+})
+
+it('handles native async end before pre-spawn and rolls back failed progress', async () => {
+  const h = setup()
+  await h.command()
+  const row = { index: 0, agent: 'fusion-sidekick', id: 'Native' }
+  h.end({ async: { jobId: 'Native' }, progress: [{ ...row, status: 'pending' }] })
+  h.spawn()
+  const update = (status: string) =>
+    h.emit('tool_execution_update', {
+      toolName: 'task',
+      toolCallId: 'c',
+      partialResult: { details: { progress: [{ ...row, status }] } },
+    })
+  update('running')
+  expect(h.projectWrite().block).toBe(true)
+  update('failed')
+  expect(h.prompt()[1]).not.toContain('agent://Native')
+  await h.emit('session_start')
+  expect(h.prompt()[1]).not.toContain('agent://Native')
+  expect(h.spawn().model).toEqual(['magpie/worker'])
+  update('completed')
+  expect(h.projectWrite()).toBeUndefined()
+  h.entries.length = 0
+  h.emit('session_branch')
+  update('running')
+  expect(h.prompt()[1]).not.toContain('agent://Native')
+})
+
+it('does not infer a writer from the sole job remaining in a mixed batch', async () => {
+  const h = setup()
+  await h.command()
+  h.spawn()
+  h.spawn(1, 'reviewer')
+  h.end({ async: { jobId: 'Review', jobIds: ['Review'] } })
+  expect(h.prompt()[1]).not.toContain('agent://Review')
+  expect(h.projectWrite()?.block).toBe(true)
+})
+
 it('uses a single async receipt but never guesses from a batch or error', async () => {
   const h = setup()
   await h.command()

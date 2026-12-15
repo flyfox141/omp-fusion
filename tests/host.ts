@@ -62,7 +62,12 @@ export function host() {
     }
     return undefined
   }
+  let activeTools = ['read', 'write', 'edit', 'task']
   const pi = {
+    getActiveTools: () => [...activeTools],
+    setActiveTools: async (names: string[]) => {
+      activeTools = [...names]
+    },
     registerProvider: vi.fn((name: string, config: any) => {
       providers.set(name, config)
     }),

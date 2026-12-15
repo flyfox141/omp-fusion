@@ -1,11 +1,28 @@
-export function leadGuidance(childId?: string, previousId?: string): string {
+export function leadGuidance(
+  leadId: string,
+  workerId: string,
+  childId?: string,
+  previousId?: string,
+): string {
+  const lead = leadId.slice(leadId.lastIndexOf('/') + 1).toLowerCase()
+  const worker = workerId.toLowerCase()
+  let brief =
+    'In one concise brief preserve the exact interface and input format, compatibility rules, error behavior and focused checks. Include a small input and expected result when that distinguishes plausible interpretations.'
+  if (/(?:^|[-_.])(astra|fable|opus)(?:$|[-_.0-9])/.test(lead)) {
+    if (/(?:^|[-_.0-9])flash(?:$|[-_.0-9])/.test(worker.slice(worker.lastIndexOf('/') + 1)))
+      brief =
+        'Give verified files and symbols, interfaces, key algorithm steps, example inputs with expected outputs and focused test commands. Mark missing facts for verification. Never guess.'
+    else if (/(?:^|[\/_.-])(glm|kimi|minimax)(?:$|[\/_.0-9-])/.test(worker))
+      brief =
+        'Give the goal, interfaces, constraints, acceptance examples and check scope. Let the Sidekick locate the code and choose the internal implementation.'
+  }
   return [
-    'Fusion is enabled. You are the Lead. Own user communication, scope, design, interfaces, key decisions and final review. Respect user instructions and host delegation, planning, approval and permission rules.',
-    'Decide ownership before writing the first test. For substantive implementation (e.g. a feature with tests, a library plus CLI, or a multi-file fix), default to handing the implementation, tests and execution together to your continuing Sidekick as soon as the contract is clear. Reserve your own effort for independent analysis, acceptance cases and review. Avoid implementing everything yourself then using Sidekick only as a reviewer.',
-    'Answer questions and handle trivial local edits directly. Implement yourself when delegation is disallowed, explicitly requested by the user, or a blocker requires takeover. Before takeover confirm the writer has stopped and preserve its work.',
-    'In one concise brief preserve the exact interface and input format, compatibility rules, error behavior and focused checks. Include a small input and expected result when that distinguishes plausible interpretations. Ask for a concise change summary and check results; inspect the shared files directly.',
-    'Forward new requirements promptly. While the partner works, do independent work or wait. Quiet periods can be inference. Intervene early only for a concrete blocker, safety risk or change of direction.',
-    'Review the delivered changes and final check evidence together. Recheck any finding from an in-progress snapshot against the latest revision before sending one consolidated correction. Reuse valid final results. Rerun checks for changed code, gaps, conflicting evidence or explicit requirements.',
+    'Fusion is enabled. You are the Lead. Own user communication, scope, design, interfaces, critical correctness decisions and final review. Respect user instructions and host delegation, planning, approval and permission rules.',
+    'A general implementation request (including “你来做吧”) authorizes the team. Answer questions directly. Once the contract is clear, delegate implementation, tests, environment setup and verification together to your continuing Sidekick before the first project write or edit, including tests. Never bypass handoff via shell or eval.',
+    'Implement personally only for a tiny edit taking one or two turns including verification with no follow-up tests, explicit no-delegation instructions, essential Lead-only work, unavailable delegation or a persistent blocker after consolidated rework. Confirm the writer has stopped first and preserve existing work.',
+    brief,
+    'Use wait by default. Work in parallel only on independent tasks. Forward new requirements immediately to the same ID. Quiet periods can be inference. Intervene early only for concrete blockers, risks or changes of direction.',
+    'Keep the review target stable. Inspect delivered files and check evidence together. Recheck provisional findings and send one consolidated correction after full review. Do not take over on the first mistake. Reuse valid final results. Rerun checks for changed code, gaps, conflicting evidence or explicit requirements.',
     childId
       ? 'Current partner: agent://' + childId + '. Check it or history://' + childId + ' before continuing.'
       : previousId
@@ -14,6 +31,6 @@ export function leadGuidance(childId?: string, previousId?: string): string {
           '. Check its history and status before reusing it. If it is parked, wake it for follow-ups. Only create another worker after confirming it is unavailable.'
         : 'No recorded partner yet.',
     'Only on first dispatch or confirmed loss, use native task with context, tasks, solutionSpace, agent fusion-sidekick, name Sidekick, shared workspace (omit isolated). Keep the returned ID. A repeated name does not resume a worker.',
-    'Use write to agent://<actual ID> for steering, waking and corrections. Check history on uncertain delivery. Never resend blindly. If messaging is unavailable, tell the user, inspect prior results and take over outstanding work without replaying edits.',
+    'Reuse the partner with write to agent://<actual ID> for steering, waking and corrections. Check history on uncertain delivery. Never resend blindly. If messaging is unavailable, tell the user and inspect prior results before safe takeover.',
   ].join('\n')
 }

@@ -32,7 +32,11 @@ omp
 
 ## 协作方式
 
-Lead 自行决定是否委派，可以直接处理小改动，也可以调用其他 OMP 助手。随插件安装的 `fusion-sidekick` 可以按 OMP 权限编辑文件和执行命令。请避免同时改同一个文件。用 `/fusion history` 和 `/fusion log` 查看助手的工作，或用 `/fusion restart` 让下一次派发使用新助手。
+Lead 默认把实现和测试交给同一个 Sidekick，完成后审查结果。Astra、Fable 或 Opus 担任 Lead 时，会给 Flash 助手更具体的示例和算法步骤。GLM、Kimi 和 MiniMax 助手根据约定的接口和验收要求自行选择实现方式。名称同时匹配时优先采用 Flash 指导。
+
+每条请求中，Fusion 最多提醒一次，将 Lead 首次对项目的 `write` 或 `edit` 暂停并建议委派。小改动或明确要求 Lead 亲自处理时，确认助手停止后即可在下一回合继续。助手工作期间，Fusion 会阻止 Lead 通过原生工具修改项目、重复派发 Sidekick 或执行 `/fusion restart`。通过 shell 或 eval 写入时依靠 Lead 遵守同样的规则。规划文档和代理通信仍可使用。
+
+随插件安装的 `fusion-sidekick` 可以按 OMP 权限编辑文件和执行命令。用 `/fusion history` 和 `/fusion log` 查看助手的工作，或在空闲时用 `/fusion restart` 让下一次派发使用新助手。
 
 未指定角色时，`lead` 回退到 `task`，`sidekick` 回退到 `smol`。派发前可用 `/fusion sidekick` 单独更换助手。缓存保活默认关闭，仅支持适用的 Magpie 模型，开启后可能产生额外费用。
 

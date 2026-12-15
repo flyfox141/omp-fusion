@@ -96,6 +96,20 @@ it('keeps the running partner on manual restart and retires it when idle', async
     'Current partner: agent://P',
   )
 })
+it('charges only accepted replacements and preserves the budget across in-flight user input', async () => {
+  const { h, s, spawn, bind } = await pair()
+  reply(s)
+  spawn('Failed')
+  h.emit('tool_execution_end', { toolName: 'task', toolCallId: 'Failed', isError: true })
+  expect(spawn('Replacement')?.model).toEqual(['magpie/worker'])
+  h.emit('message_start', { message: { role: 'user' } })
+  expect(spawn('Duplicate')?.block).toBe(true)
+  const next = bind('Replacement')
+  h.emit('tool_result', { toolName: 'write', input: { path: 'agent://Replacement' }, isError: false })
+  h.emit('message_start', { message: { role: 'user' } })
+  expect(reply(next).content[0].text).toContain('take over')
+  expect(spawn('Again')?.block).toBe(true)
+})
 it('recognizes a successful replacement and restores ordinary follow-ups', async () => {
   const { s, h, spawn, bind, send } = await pair()
   reply(s)

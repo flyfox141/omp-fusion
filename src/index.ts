@@ -1,3 +1,4 @@
+import { normalize } from 'node:path'
 import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent'
 import { registerKeepalive } from './keepalive.js'
 import { bi, load, save } from './preferences.js'
@@ -31,6 +32,7 @@ const fastSessions = new Set<string>()
 const glm = 'magpie/group/glm-5.4'
 type Partner = { id: string; sidekick: string; selector?: string }
 const identity = (model: { provider: string; id: string }) => model.provider + '/' + model.id
+
 function textField(value: unknown, field: string) {
   if (!value || typeof value !== 'object') return ''
   const raw = Object.getOwnPropertyDescriptor(value, field)?.value
@@ -51,10 +53,17 @@ const sidekickDenied = () => ({
   ),
 })
 
+function planningOrMessage(path: unknown) {
+  if (typeof path !== 'string') return false
+  if (/^(agent|local|plan):\/\//i.test(path)) return true
+  return /(?:^|\/)docs\/(?:superpowers\/)?(?:plans|specs)\/.+\.md$/i.test(normalize(path))
+}
+
 export default function fusion(pi: ExtensionAPI): void {
   load()
   let specs: ReturnType<typeof readRoles> | undefined
   let workerSelector: string | undefined, leadEffort: string | undefined
+  let workerId: string | undefined
   const publish = registerFusion(pi)
   let lead: ReturnType<ExtensionContext['models']['current']>
   let active = false,
@@ -102,9 +111,16 @@ export default function fusion(pi: ExtensionAPI): void {
     pi.appendEntry(CHILD, child)
     bar.refresh(ctx)
   })
-  const resetWake = registerWake(pi, () => (selected ? child?.id : undefined))
+  const { reset: resetWake, pending: wakePending } = registerWake(pi, () =>
+    selected ? child?.id : undefined,
+  )
   let actual: string | undefined
-  const pending = new Map<string, number>()
+  const pending = new Map<string, { index: number; single: boolean }>()
+  const isPending = () => pending.size > 0 || wakePending()
+  function writerBusy(ctx: ExtensionContext): boolean {
+    const id = child?.id ?? resumable()
+    return isPending() || (!!id && !!ctx.getAsyncJobSnapshot()?.running.some((job) => job.agentId === id))
+  }
   let background: { call: string; index: number } | undefined
   let provisional: { call: string; previous?: Partner; model?: string } | undefined
   const available = (ctx: ExtensionContext) => ctx.models.list().some((m) => identity(m) === selected)
@@ -119,8 +135,59 @@ export default function fusion(pi: ExtensionAPI): void {
       resetWake()
       pi.appendEntry(CHILD, null)
     },
+    isPending,
   )
+  // One nudge per user request. Keep parallel edits in the same model turn together.
+  let remind = true
+  let redirected = false
+  pi.on('message_start', ({ message }, ctx) => {
+    if (ctx.agent.kind === 'main' && message.role === 'user') {
+      remind = true
+      redirected = false
+    }
+  })
+  pi.on('turn_start', () => {
+    if (redirected) remind = redirected = false
+  })
+  pi.on('tool_result', (event, ctx) => {
+    if (ctx.agent.kind !== 'main' || event.toolName !== 'write' || event.isError) return
+    const id = child?.id ?? resumable()
+    if (id && event.input.path === 'agent://' + id) remind = false
+  })
+  pi.on('tool_call', (event, ctx) => {
+    if (ctx.agent.kind !== 'main' || (event.toolName !== 'write' && event.toolName !== 'edit')) return
+    if (!isFusion(ctx.models.current())) return
+    const paths = event.toolName === 'edit' ? event.input.paths : undefined
+    if (
+      Array.isArray(paths) && paths.length
+        ? paths.every(planningOrMessage)
+        : planningOrMessage(event.input.path)
+    )
+      return
+    sync(ctx)
+    if (!selected) return
+    const id = child?.id ?? resumable()
+    if (writerBusy(ctx))
+      return {
+        block: true,
+        reason:
+          'Fusion: Sidekick is working. Wait for delivery or send it the change before editing shared files.',
+      }
+    if (!remind || process.argv.includes('--offline') || !available(ctx)) return
+    const tools = pi.getActiveTools()
+    if (!tools.includes(id ? 'write' : 'task')) return
+    redirected = true
+    const route = id
+      ? `send the change to agent://${id} with write`
+      : 'use task with agent fusion-sidekick, name Sidekick'
+    return {
+      block: true,
+      reason: `Fusion: file unchanged. Please ${route} for implementation and tests. Review the result. For a trivial edit, explicit Lead-only request or unavailable delegation, proceed directly next turn.`,
+    }
+  })
   function reset(ctx: ExtensionContext) {
+    remind = true
+    redirected = false
     selectionVersion++
     resetWake()
     bar.clear(ctx)
@@ -148,13 +215,7 @@ export default function fusion(pi: ExtensionAPI): void {
     const next = readRoles()
     if (!force && enabled === active && specs && next.lead === specs.lead && next.sidekick === specs.sidekick)
       return
-    if (
-      !force &&
-      enabled &&
-      active &&
-      (pending.size || (child && ctx.getAsyncJobSnapshot()?.running.some((job) => job.agentId === child?.id)))
-    )
-      return
+    if (!force && enabled && active && writerBusy(ctx)) return
     active = enabled
     specs = next
     reset(ctx)
@@ -163,6 +224,7 @@ export default function fusion(pi: ExtensionAPI): void {
     lead = primary?.model
     leadEffort = primary?.effort
     workerSelector = worker?.selector
+    workerId = worker?.model.id
     selected = enabled && lead && worker ? worker.id : null
     if (child && (child.selector ?? child.sidekick) !== workerSelector) {
       child = undefined
@@ -199,8 +261,9 @@ export default function fusion(pi: ExtensionAPI): void {
       if (entry.customType === UI) prefs = entry.data as typeof defaults
       if (entry.customType === 'omp-fusion-lite.recovery') recovery.restore(entry.data)
       if (entry.customType === CHILD) {
-        detached = entry.data === null ? child : undefined
-        child = (entry.data as Partner | null) ?? undefined
+        const record = entry.data as Partner | { failed: true } | null
+        detached = record === null ? child : undefined
+        child = record && 'id' in record ? record : undefined
       }
     }
     const migration =
@@ -236,6 +299,8 @@ export default function fusion(pi: ExtensionAPI): void {
   // wake unrelated sessions or steer itself; its one allowed message is the report to its parent.
   pi.on('before_subagent_spawn', (event, ctx) => {
     if (ctx.agent.kind !== 'main') return ctx.agent.name === AGENT ? sidekickDenied() : undefined
+    const reservation = event.parentToolCallId && pending.get(event.parentToolCallId)
+    if (reservation && event.itemIndex !== reservation.index) reservation.single = false
     if (event.agent !== AGENT) return
     sync(ctx)
     if (!selected || !available(ctx))
@@ -252,12 +317,17 @@ export default function fusion(pi: ExtensionAPI): void {
           'Offline mode restricts child providers. Start without --offline to use Sidekick.',
         ),
       }
+    if (writerBusy(ctx))
+      return {
+        block: true,
+        reason: 'Fusion: Sidekick is working. Wait or send an update to the current partner.',
+      }
     const denied = recovery.guard(ctx)
     if (denied) return denied
     if (event.parentToolCallId && event.itemIndex !== undefined) {
       background = undefined
       provisional = undefined
-      pending.set(event.parentToolCallId, event.itemIndex)
+      pending.set(event.parentToolCallId, { index: event.itemIndex, single: event.itemIndex === 0 })
     }
     return { model: [workerSelector ?? selected], note: 'Fusion Sidekick' }
   })
@@ -265,22 +335,24 @@ export default function fusion(pi: ExtensionAPI): void {
     if (ctx.agent.kind === 'sub' && ctx.agent.name === AGENT && sidekickOverreach(event, ctx))
       return sidekickDenied()
   })
-  function failed(call: string, cancelled = false) {
+  function failed(ctx: ExtensionContext, call: string, cancelled = false) {
     pending.delete(call)
     if (background?.call === call) background = undefined
     if (provisional?.call === call) {
       // A cancelled native task can still be revived. Preserve an older valid partner on replacement failure.
       if (!cancelled || provisional.previous) {
-        detached = child
+        detached = undefined
         child = provisional.previous
         actual = provisional.model
-        pi.appendEntry(CHILD, child ?? null)
+        pi.appendEntry(CHILD, child ?? { failed: true })
       }
       provisional = undefined
     }
+    if (!writerBusy(ctx)) remind = false
   }
-  function observe(call: string, result: unknown, final: boolean) {
-    const index = pending.get(call) ?? (background?.call === call ? background.index : undefined)
+  function observe(ctx: ExtensionContext, call: string, result: unknown, final: boolean) {
+    const reservation = pending.get(call)
+    const index = reservation?.index ?? (background?.call === call ? background.index : undefined)
     const details = (result as Receipt | undefined)?.details
     if (index === undefined || !selected || !details) return
     const matches = (item: TaskRow) => item.index === index && item.agent === AGENT
@@ -288,18 +360,20 @@ export default function fusion(pi: ExtensionAPI): void {
     const row = resultRow ?? details.progress?.find(matches)
     const cancelled = row?.status === 'aborted' || row?.status === 'cancelled'
     if (row?.status === 'failed' || cancelled || resultRow?.exitCode) {
-      return failed(call, cancelled && background?.call === call)
+      return failed(ctx, call, cancelled && background?.call === call)
     }
     const job = details.async
     const single =
       final &&
-      index === 0 &&
+      reservation?.single &&
       (job?.jobIds?.length ?? 1) === 1 &&
       !details.progress?.length &&
       !details.results?.length
     const id = row?.id || (single ? job?.jobId : undefined)
     if (!id || recovery.retired(id)) return
     if (child?.id !== id) {
+      recovery.accepted()
+      remind = false
       if (provisional?.call !== call) provisional = { call, previous: child, model: actual }
       detached = undefined
       child = { id, sidekick: selected, selector: workerSelector }
@@ -320,22 +394,22 @@ export default function fusion(pi: ExtensionAPI): void {
       !(pending.has(event.toolCallId) || background?.call === event.toolCallId)
     )
       return
-    observe(event.toolCallId, event.partialResult, false)
+    observe(ctx, event.toolCallId, event.partialResult, false)
     bar.refresh(ctx)
   })
-  pi.on('tool_execution_end', (event) => {
+  pi.on('tool_execution_end', (event, ctx) => {
     if (event.toolName !== 'task') return
-    if (event.isError && pending.has(event.toolCallId)) failed(event.toolCallId)
-    else if (!event.isError) observe(event.toolCallId, event.result, true)
+    if (event.isError && pending.has(event.toolCallId)) failed(ctx, event.toolCallId)
+    else if (!event.isError) observe(ctx, event.toolCallId, event.result, true)
     pending.delete(event.toolCallId)
   })
   pi.on('before_agent_start', (event, ctx) => {
     sync(ctx)
-    if (ctx.agent.kind !== 'main' || !selected || !available(ctx)) return
+    if (ctx.agent.kind !== 'main' || !selected || !lead || !workerId || !available(ctx)) return
     return {
       systemPrompt: [
         ...event.systemPrompt,
-        leadGuidance(child?.sidekick === selected ? child.id : undefined, resumable()),
+        leadGuidance(lead.id, workerId, child?.sidekick === selected ? child.id : undefined, resumable()),
       ],
     }
   })
@@ -370,7 +444,7 @@ export default function fusion(pi: ExtensionAPI): void {
       if (action === 'restart' || action === 'recovery' || action.startsWith('recovery ')) {
         if (!selected) return ctx.ui.notify('/model fusion/auto', 'warning')
         if (action === 'restart') {
-          recovery.restart(ctx, pending.size > 0 && !child)
+          recovery.restart(ctx, writerBusy(ctx))
           bar.refresh(ctx)
           return
         }
@@ -566,7 +640,7 @@ export default function fusion(pi: ExtensionAPI): void {
         if (version !== selectionVersion || (!lead && action === 'setup')) return
         const choice = await ctx.ui.select(bi('选择 Sidekick 模型', 'Select the Sidekick model'), choices)
         if (version !== selectionVersion || !choice) return
-        if ((child && choice !== child.sidekick) || pending.size)
+        if ((child && choice !== child.sidekick) || writerBusy(ctx))
           return ctx.ui.notify(
             bi(
               '已派发，请在新会话切换 Sidekick',

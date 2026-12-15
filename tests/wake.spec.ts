@@ -22,6 +22,32 @@ async function pair() {
   const wait = () => h.emit('tool_call', { toolName: 'wait', input: {} })
   return { ...h, send, wait, worker }
 }
+it('protects the registration gap independently of wait and then follows the snapshot', async () => {
+  const h = await pair()
+  const edit = () => h.emit('tool_call', { toolName: 'edit', input: { path: 'a.ts' } })
+  const spawn = () => h.emit('before_subagent_spawn', { agent: 'fusion-sidekick' })
+  h.send('agent://Worker', true)
+  expect(edit()).toBeUndefined()
+  h.send()
+  expect(edit()?.block).toBe(true)
+  const waiting = h.wait()
+  await vi.advanceTimersByTimeAsync(999)
+  expect(edit()?.block).toBe(true)
+  expect(spawn()?.block).toBe(true)
+  await h.cmd('fusion', 'restart')
+  expect(h.ctx.ui.notify.mock.calls.at(-1)?.[1]).toBe('warning')
+  await vi.advanceTimersByTimeAsync(1)
+  await waiting
+  expect(edit()).toBeUndefined()
+  h.running.push({ type: 'task', agentId: 'Worker' })
+  expect(edit()?.block).toBe(true)
+  expect(spawn()?.block).toBe(true)
+  h.running.length = 0
+  h.send()
+  h.emit('session_switch')
+  expect(spawn()?.model).toEqual(['magpie/worker'])
+})
+
 it('lets the revived worker start before native wait checks for its job', async () => {
   const h = await pair()
   h.send()

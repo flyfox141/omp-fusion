@@ -33,7 +33,12 @@ type State = { enabled: boolean; retired: string[]; phase: 'idle' | 'ready' | 'r
 const initial = (): State => ({ enabled: true, retired: [], phase: 'idle' })
 type Owner = { parent: string; finish: (id: string, text: string) => string | undefined }
 const owners = new Map<string, Owner>()
-export function registerRecovery(pi: ExtensionAPI, current: () => string | undefined, detach: () => void) {
+export function registerRecovery(
+  pi: ExtensionAPI,
+  current: () => string | undefined,
+  detach: () => void,
+  isPending: () => boolean,
+) {
   let state = initial(),
     root: string | undefined,
     owner: Owner | undefined
@@ -149,6 +154,7 @@ export function registerRecovery(pi: ExtensionAPI, current: () => string | undef
       owner &&
       ctx.agent.kind === 'main' &&
       state.phase !== 'idle' &&
+      !isPending() &&
       !busy(ctx, current()) &&
       !busy(ctx, state.retired.at(-1))
     )
@@ -165,6 +171,8 @@ export function registerRecovery(pi: ExtensionAPI, current: () => string | undef
     guard(ctx: ExtensionContext) {
       const reason = denial(ctx)
       if (reason) return { block: true, reason }
+    },
+    accepted() {
       if (state.phase === 'ready') save('retry')
     },
     restart(ctx: ExtensionContext, pending: boolean) {

@@ -14,9 +14,10 @@ export function sessionRoot(ctx: ExtensionContext) {
 const starting = new Map<string, (ctx: ExtensionContext) => void>()
 export function registerWake(pi: ExtensionAPI, partner: () => string | undefined) {
   let until = 0
+  let registrationUntil = 0
   let release: (() => void) | undefined
   function reset() {
-    until = 0
+    until = registrationUntil = 0
     release?.()
   }
   pi.on('turn_start', (_, ctx) => {
@@ -27,7 +28,7 @@ export function registerWake(pi: ExtensionAPI, partner: () => string | undefined
     const id = partner()
     if (!id || ctx.agent.kind !== 'main') return
     if (event.toolName === 'write' && event.input.path === 'agent://' + id) {
-      until = event.isError ? 0 : Date.now() + 1000
+      if (!event.isError) until = registrationUntil = Date.now() + 1000
     }
     if (
       event.toolName === 'wait' &&
@@ -87,5 +88,5 @@ export function registerWake(pi: ExtensionAPI, partner: () => string | undefined
     })
   })
   pi.on('session_clear', reset)
-  return reset
+  return { reset, pending: () => Date.now() < registrationUntil }
 }
