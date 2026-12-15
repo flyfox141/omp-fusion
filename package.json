@@ -1,12 +1,14 @@
 {
-  "name": "omp-model-fusion",
-  "version": "0.1.0",
-  "private": true,
-  "description": "An omp plugin that pairs a Lead model for planning and review with a Sidekick model for implementation.",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/flyfox141/omp-model-fusion.git"
-  },
+  "name": "omp-fusion",
+  "version": "0.2.0",
+  "description": "Pair a Lead and a reusable Sidekick in OMP for parallel implementation and review.",
+  "repository": "github:flyfox141/omp-fusion",
+  "keywords": [
+    "omp",
+    "omp-plugin",
+    "fusion",
+    "subagents"
+  ],
   "license": "Apache-2.0",
   "type": "module",
   "omp": {
@@ -17,9 +19,6 @@
   "files": [
     "src",
     "agents",
-    "prompts",
-    "README.md",
-    "README.zh-CN.md",
     "LICENSE",
     "NOTICE"
   ],

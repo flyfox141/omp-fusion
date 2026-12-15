@@ -1,61 +1,75 @@
-import type { FusionEvent, Role, RoleUsageRecord } from './core/contracts.js'
+import { bi } from './preferences.js'
+import { createReadStream } from 'node:fs'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import type { ExtensionContext } from '@oh-my-pi/pi-coding-agent'
 
-export interface RoleUsage {
-  requests: number
-  input: number
-  output: number
-  cacheRead: number
-  /** Null when any record of the role has no price: a partial sum would understate the cost. */
-  usd: number | null
-}
-
-export interface UsageSummary {
-  lead: RoleUsage
-  sidekick: RoleUsage
-  total: RoleUsage
-}
-
-const empty = (): RoleUsage => ({ requests: 0, input: 0, output: 0, cacheRead: 0, usd: 0 })
-
-function add(into: RoleUsage, record: RoleUsageRecord): void {
-  into.requests += record.requests
-  into.input += record.input ?? 0
-  into.output += record.output ?? 0
-  into.cacheRead += record.cacheRead ?? 0
-  // One unpriced request makes the whole sum unknown rather than understating it.
-  if (record.usd === null || into.usd === null) into.usd = null
-  else into.usd += Number(record.usd)
-}
-
-function merge(a: RoleUsage, b: RoleUsage): RoleUsage {
-  return {
-    requests: a.requests + b.requests, input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead,
-    usd: a.usd === null || b.usd === null ? null : a.usd + b.usd,
+// Scan child journals only on explicit request. Task receipts duplicate these messages.
+export async function usageReport(ctx: ExtensionContext, childType: string) {
+  const totals = new Map<string, number>()
+  const ids = new Set<string>()
+  let incomplete = false
+  type Charge = { usage?: { cost?: { total?: number } } }
+  function record(
+    entry: Charge & { type: string; message?: Charge & { role: string }; purpose?: string },
+    role: string,
+  ) {
+    const auxiliary = entry.type === 'model_usage'
+    if (!auxiliary && !(entry.type === 'message' && entry.message?.role === 'assistant')) return
+    const cost = (auxiliary ? entry : entry.message)?.usage?.cost?.total
+    if (typeof cost !== 'number' || !Number.isFinite(cost)) {
+      incomplete = true
+      return
+    }
+    const name = auxiliary ? bi('辅助 ', 'Auxiliary ') + (entry.purpose ?? bi('其他', 'other')) : role
+    totals.set(name, (totals.get(name) ?? 0) + cost)
   }
-}
-
-/** Every `worker/usage` row of a task, summed per role and overall. */
-export function summarizeUsage(events: readonly FusionEvent[]): UsageSummary {
-  const lead = empty(), sidekick = empty()
-  for (const event of events) {
-    if (event.type !== 'worker/usage') continue
-    const role: Role = event.payload.role
-    add(role === 'lead' ? lead : sidekick, event.payload.usage)
+  for (const entry of ctx.sessionManager.getEntries()) {
+    if (entry.type === 'message' || entry.type === 'model_usage') record(entry, 'Lead')
+    if (entry.type === 'custom' && entry.customType === childType) {
+      const id = (entry.data as { id?: string } | null)?.id
+      if (id && /^[a-zA-Z0-9_-]+$/.test(id) && id !== '__advisor') ids.add(id)
+    }
   }
-  return { lead, sidekick, total: merge(lead, sidekick) }
-}
-
-/** `$0.0123`, or `?` when a role's cost is unknown. */
-export function formatUsd(usd: number | null): string {
-  if (usd === null) return '?'
-  if (usd === 0) return '$0'
-  if (usd < 0.01) return `$${usd.toFixed(4)}`
-  if (usd < 1) return `$${usd.toFixed(3)}`
-  return `$${usd.toFixed(2)}`
-}
-
-export function formatTokens(count: number): string {
-  if (count < 1000) return String(count)
-  if (count < 1_000_000) return `${(count / 1000).toFixed(1)}k`
-  return `${(count / 1_000_000).toFixed(2)}M`
+  const dir = ctx.sessionManager.getArtifactsDir()
+  async function journal(id: string, role: string) {
+    if (!dir) {
+      if (role === 'Sidekick') incomplete = true
+      return
+    }
+    const input = createReadStream(join(dir, id + '.jsonl'))
+    try {
+      for await (const line of createInterface({ input, crlfDelay: Infinity })) {
+        if (!line) continue
+        try {
+          record(JSON.parse(line), role)
+        } catch (err) {
+          if (!(err instanceof SyntaxError)) throw err
+          incomplete = true
+        }
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || role !== 'Advisor') incomplete = true
+    } finally {
+      input.destroy()
+    }
+  }
+  for (const id of ids) await journal(id, 'Sidekick')
+  await journal('__advisor', 'Advisor')
+  let sum = 0
+  const lines = []
+  for (const [name, cost] of totals) {
+    sum += cost
+    lines.push(name + ' $' + cost.toFixed(4))
+  }
+  return [
+    bi('会话记录小计 $', 'Recorded session subtotal $') +
+      sum.toFixed(4) +
+      (incomplete ? bi('（记录不完整）', ' (incomplete records)') : ''),
+    ...lines,
+    bi(
+      '含各分支已记录费用，保活见 /keepalive',
+      'Includes all recorded branches. For keepalive see /keepalive.',
+    ),
+  ].join('\n')
 }

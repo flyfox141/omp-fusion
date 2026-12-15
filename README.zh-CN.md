@@ -1,95 +1,53 @@
-# omp-model-fusion
+# OMP Fusion
 
 [English](README.md)
 
-Fusion 给 [omp](https://github.com/oh-my-pi) 增加了 `fusion/auto` 模型入口。你可以分别指定两个模型。Lead 负责拆解需求和审查，Sidekick 负责改文件、执行命令和提交报告。
+**Lead** 负责沟通、拆解任务和检查结果，可以把实现交给 **Sidekick**。两者共享工作目录，各自保留会话上下文。Sidekick 工作时，Lead 可以继续调查，后续修改也可以交给同一个助手。
 
-## 安装
+本插件接替 `omp-model-fusion` v0.1.0。旧版的严格工单模式和冻结验收命令已移除，Lead 现在通过 OMP 原生 `task` 工具调度。升级后请新开会话。
 
-示例环境为 Linux 和 omp 19.6.0。先在 omp 中完成两个模型的认证。模型调用和缓存保活请求都按各自供应商的规则计费。Linux 上建议安装 `bubblewrap`（`bwrap`）来限制 shell 写入范围。下面的示例还需要 Python 3 和 `diff`。
+## 快速开始
+
+建议使用 OMP 19.6.1，先在 OMP 中完成两个模型的认证。模型供应商可能收到项目内容，调用费用按各自的计费规则计算。
+
+请先禁用或卸载注册了 `fusion/auto` 的旧插件，包括 `omp-model-fusion` 或 `omp-fusion-lite`。
 
 ```sh
-omp plugin install 'github:flyfox141/omp-model-fusion#v0.1.0'
-omp plugin list --json
-omp plugin doctor
-omp --model fusion/auto
+omp plugin install github:flyfox141/omp-fusion
+omp plugin list
+omp
 ```
 
-确认 `omp-model-fusion` 已启用。进入 omp 后运行 `/fusion setup`，选择可用的 Lead 和 Sidekick。如果尚未设置 Lead，可以先在普通 omp 会话中运行 `/fusion setup`，再用 `/model` 选择 `fusion/auto`。运行 `/fusion mode`，选 **strict**。
-
-## 第一份工单
-
-在空项目目录里启动会话，把下面的内容作为一条消息发送。
+进入 OMP 后依次运行以下命令。在设置菜单中选择两个普通模型。
 
 ```text
-在 ws/ 编写 Python wordstats.py，从 stdin 按 [A-Za-z0-9']+ 取词，转小写后计数。
-每行输出 word count，按计数降序、同频按单词升序。
-在 ws/test_wordstats.py 编写五个 unittest，覆盖大小写、撇号、标点、空输入和同频排序。
-只允许修改 ws/。冻结下面两项验收检查，第一项用 unittest 解析器，第二项只检查退出码。
-
-cd ws && python3 -B -m unittest -v test_wordstats
-
-cd ws && printf 'b a b\n' | python3 -B wordstats.py | diff -u /dev/fd/3 - 3<<'EXPECTED'
-b 2
-a 1
-EXPECTED
+/fusion setup
+/model fusion/auto
+/fusion status
 ```
 
-用 `/fusion log` 查看 Sidekick 的调用和验收记录。预期有五个测试通过，`diff` 退出码为 0，Sidekick 提交 `completed` 报告，最后由 Lead 单独确认接受。测试套件要用匹配的计数解析器。只看退出码的脚本提供命令即可。
+可在空目录中试试这个任务。
 
-## 工作模式
+> 请让 Sidekick 实现 Python 词频统计工具并编写测试。它工作时，你来设计标点和大小写的验收用例。拿到结果后审查代码并实际验证。
 
-| 模式 | 派单方式 | 验收方式 |
-| --- | --- | --- |
-| **direct**（默认） | Lead 可以用 `task` 直接下发说明 | 直接派单没有冻结检查，由 Lead 自行核验 |
-| **strict** | `fusion_delegate` 先固定范围、需求原文和检查，再用 `task` 启动 Sidekick | 本轮结束后自动执行冻结检查，Lead 逐条审查需求 |
+## 协作方式
 
-`/fusion mode` 可以切换模式，已冻结的工单保留原有约定。strict 要求引用用户原话。计划步骤和系统自动生成的批准消息可以写进施工说明，不能代替需求原文。建议明确指定允许修改的文件或目录。实现工单省略 `allowedPaths` 时，范围是整个工作区，插件会跳过全目录的前后快照。
+Lead 自行决定是否委派，可以直接处理小改动，也可以调用其他 OMP 助手。随插件安装的 `fusion-sidekick` 可以按 OMP 权限编辑文件和执行命令。请避免同时改同一个文件。用 `/fusion history` 和 `/fusion log` 查看助手的工作，或用 `/fusion restart` 让下一次派发使用新助手。
 
-只读调查可用 `fusion_explore`，纯文本任务可用 `fusion_delegate_text`。返工时优先把反馈发给同一个 Sidekick。
+未指定角色时，`lead` 回退到 `task`，`sidekick` 回退到 `smol`。派发前可用 `/fusion sidekick` 单独更换助手。缓存保活默认关闭，仅支持适用的 Magpie 模型，开启后可能产生额外费用。
 
-## 查看进度和排障
+用 `/fusion ui` 调整显示， `/fusion usage` 查看费用， `/fusion language zh` 切换到中文。用 `/fusion off` 返回 Lead 模型。
 
-`/fusion` 查看当前状态，`/fusion log 40` 查看最近的工具调用、结果和耗时。`fusion_wait` 等待本轮结束和验收结果。新消息可以打断等待，Sidekick 仍可能在后台执行。取消等待或达到 30 分钟上限也会返回。
+可独立安装，也能和 [omp-orchestrator](https://github.com/flyfox141/omp-orchestrator) 同时安装。
 
-| 结果 | 如何处理 |
-| --- | --- |
-| `review-ready` | 已有报告。还要核对报告状态、未解决事项和检查结果，`blocked` 的报告不能直接接受。 |
-| `candidate-review-ready` | Sidekick 结束时缺少可用报告。只有明确指定修改范围且冻结检查通过的实现工单，才允许 Lead 核对实际文件、引用证据后决定是否接受。 |
-| `needs-decision` | 查看具体原因。命令有误时修正后返工，遇到额度限制或会话中断时可用 `/fusion recover`。 |
+## 开发
 
-给 bash 传普通项目命令即可。omp 的执行记录里可能出现 Fusion 自动加上的 `bwrap`。把整段复制到下一条命令会造成沙箱嵌套，插件会拒绝这种调用。反复执行同一条失败命令也可能使本轮停止。先用 `/fusion log` 找到第一次报错，再修正命令或文件。
-
-Linux 上有可用的 `bwrap` 时，Lead 的 shell 只读，Sidekick 和验收命令可以写入允许的项目路径、临时空间和部分依赖缓存。没有 `bwrap` 时，Lead 的 shell 不可用，Sidekick 的文件工具仍检查路径，但 shell 缺少写入隔离。此时指定了修改范围的工单依靠工作区快照事后检查。请在可信项目里执行可信命令。
-
-## 设置和证据
-
-`/fusion setup` 把模型选择保存到 `~/.omp/agent/fusion.json`。未设置时，插件读取 `~/.omp/agent/config.yml` 中的 `modelRoles.lead` 和 `modelRoles.sidekick`，再分别回退到 `task` 和 `smol`。在 `fusion.json` 中设置 `"language": "zh"` 即可使用中文界面。
-
-- `/fusion ui` 设置状态栏、用量和实时面板。开启 omp 的 `extensionRenderers.transcriptPresenters` 后，工具进度会出现在 `fusion_wait` 下方。`Alt+A` 打开 Agent Hub。
-- `/fusion history` 查看会话历史。任务事件保存在会话中，报告、文件快照和验收输出保存在 `~/.omp/agent/fusion/<session>/`，其中可能有项目内容。
-- `/fusion cache` 查看缓存用量，`/fusion keepalive` 设置各模型的保活模式和间隔。保活可能把 Lead 的上下文重新发给供应商。`auto` 在观察到缓存读取后才启用，`off` 关闭该模型的保活。要全局关闭 Lead 保活，在 `fusion.json` 设置 `"cacheKeepalive": {"lead": false}`。
-
-## 卸载
+Node.js 24 · pnpm 11
 
 ```sh
-omp plugin uninstall omp-model-fusion
-```
-
-## 本地开发
-
-使用 Node.js 22+ 和 pnpm。开发依赖锁定的 omp 库版本为 19.4.11，示例使用独立安装的 omp CLI。
-
-```sh
-git clone https://github.com/flyfox141/omp-model-fusion.git
-cd omp-model-fusion
 pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm test
-omp plugin link .
-omp plugin doctor
 ```
 
-## 许可证
-
-Apache-2.0。部分代码源自 [dsh-model-fusion](https://github.com/aa2246740/dsh-model-fusion)，详见 [LICENSE](LICENSE) 和 [NOTICE](NOTICE)。
+[Apache-2.0](LICENSE) · [署名](NOTICE)
