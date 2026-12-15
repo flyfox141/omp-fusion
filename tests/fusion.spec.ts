@@ -22,6 +22,55 @@ it('does not bind a failed result with a nonzero exit code', async () => {
   h.end({ results: [{ index: 0, id: 'Broken', agent: 'fusion-sidekick', exitCode: 1 }] })
   expect(h.prompt().join(' ')).not.toContain('agent://Broken')
 })
+it('restores a cold Sidekick from its saved selector when @task resolves to another model', async () => {
+  const h = setup()
+  Object.assign(h.ctx.agent, { kind: 'sub', name: 'fusion-sidekick', id: 'Sidekick', parentId: 'Main' })
+  roles.task = 'magpie/lead'
+  h.entries.push(
+    { type: 'model_change', model: 'magpie/worker' },
+    {
+      type: 'session_init',
+      agent: 'fusion-sidekick',
+      modelRole: 'task',
+      resolvedModel: 'magpie/worker:auto',
+    },
+    { type: 'message', message: { role: 'assistant' } },
+  )
+  await h.emit('session_start')
+  expect(h.ctx.models.current()).toBe(h.models[1])
+  await h.emit('session_start')
+  expect(h.setModel).toHaveBeenCalledTimes(1)
+
+  // OMP records pi.setModel as a default selection and still re-expands @task on the next restart.
+  const next = setup()
+  Object.assign(next.ctx.agent, h.ctx.agent)
+  next.entries.push(...h.entries, { type: 'model_change', role: 'default', model: 'magpie/worker' })
+  await next.emit('session_start')
+  expect(next.ctx.models.current()).toBe(next.models[1])
+})
+
+it.each(['fresh', 'reviewer', 'per-call', 'manual switch', 'missing', 'virtual'])(
+  'respects native model selection for %s sessions',
+  async (kind) => {
+    const h = setup()
+    const agent = kind === 'reviewer' ? 'reviewer' : 'fusion-sidekick'
+    Object.assign(h.ctx.agent, { kind: 'sub', name: agent, id: 'Sidekick', parentId: 'Main' })
+    h.entries.push({
+      type: 'session_init',
+      agent,
+      modelRole: 'task',
+      perCallModel: kind === 'per-call',
+      resolvedModel:
+        kind === 'missing' ? 'magpie/missing' : kind === 'virtual' ? 'fusion/auto' : 'magpie/worker',
+    })
+    if (kind !== 'fresh') h.entries.push({ type: 'message', message: { role: 'assistant' } })
+    if (kind === 'manual switch') h.entries.push({ type: 'model_change', model: 'magpie/lead' })
+    await h.emit('session_start')
+    expect(h.ctx.models.current()).toBe(h.model)
+    expect(h.setModel).not.toHaveBeenCalled()
+  },
+)
+
 it('restores the last partner in a fresh host and rejects stale progress after switching', async () => {
   const h = setup()
   await h.command()

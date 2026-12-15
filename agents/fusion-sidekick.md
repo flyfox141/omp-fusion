@@ -1,7 +1,6 @@
 ---
 name: fusion-sidekick
 description: Fusion implementation and verification partner. Reuse the existing partner for follow-ups.
-model: "@task"
 blocking: false
 tools: [read, grep, glob, find, edit, write, bash]
 ---

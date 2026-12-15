@@ -251,8 +251,29 @@ export default function fusion(pi: ExtensionAPI): void {
       )
     bar.refresh(ctx)
   }
+  // Older Sidekicks saved @task alongside the concrete spawn model. OMP resolves
+  // that alias first on cold revival, without calling before_subagent_spawn.
+  async function restoreSidekick(ctx: ExtensionContext) {
+    const entries = ctx.sessionManager.getBranch()
+    const init = entries.find((entry) => entry.type === 'session_init')
+    if (init?.agent !== AGENT || init.modelRole !== 'task' || init.perCallModel || !init.resolvedModel) return
+    if (!entries.some((entry) => entry.type === 'message' && entry.message.role === 'assistant')) return
+    const saved = resolveRole(ctx, init.resolvedModel)
+    const current = ctx.models.current()
+    if (!saved || saved.selector !== init.resolvedModel || (current && identity(current) === saved.id)) return
+    // pi.setModel writes a default selection. Only a different selection or a
+    // session-local override supersedes the original route on a later restart.
+    const last = entries.findLast((entry) => entry.type === 'model_change')
+    if (last && (last.model !== saved.id || last.role === 'temporary' || last.role === 'prewalk')) return
+    if (!(await pi.setModel(saved.model)))
+      ctx.ui.notify(bi('无法恢复 Sidekick 模型 ', 'Could not restore Sidekick model ') + saved.id, 'warning')
+  }
   function restore(event: { type: string }, ctx: ExtensionContext) {
-    if (ctx.agent.kind !== 'main') return
+    if (ctx.agent.kind !== 'main') {
+      if (event.type === 'session_start' && ctx.agent.name === AGENT && !process.argv.includes('--offline'))
+        return restoreSidekick(ctx)
+      return
+    }
     prefs = defaults
     recovery.restore()
     child = detached = undefined
