@@ -137,6 +137,43 @@ export default function fusion(pi: ExtensionAPI): void {
     },
     isPending,
   )
+  // OMP owns the list. Track only whether there is work to review and the last checkpoint.
+  let openTodos = false
+  let leadCalls = 0
+  function observeTodo(details: unknown) {
+    const snapshot = details as
+      | { op?: string; uncommitted?: string; phases?: { tasks: { status: string }[] }[] }
+      | undefined
+    if (!snapshot?.phases || snapshot.uncommitted) return
+    openTodos = snapshot.phases.some((phase) =>
+      phase.tasks.some((task) => task.status === 'pending' || task.status === 'in_progress'),
+    )
+    if (snapshot.op !== 'view') leadCalls = 0
+  }
+  pi.on('session_clear', () => {
+    openTodos = false
+    leadCalls = 0
+  })
+  pi.on('tool_result', (event, ctx) => {
+    if (ctx.agent.kind !== 'main' || event.isError) return
+    const { toolName, details } = event
+    if (toolName === 'todo') return observeTodo(details)
+    if (!openTodos || !isFusion(ctx.models.current())) return
+    if (toolName === 'wait') {
+      const wait = details as { jobs?: { type: string; status: string }[] } | undefined
+      if (!wait?.jobs?.some((job) => job.type === 'task' && job.status === 'completed')) return
+    } else if (toolName === 'task') {
+      if (!(details as Receipt['details'])?.results?.some((result) => result.exitCode === 0)) return
+    } else {
+      if (toolName === 'write' && /^agent:\/\//i.test(textField(event.input, 'path'))) return
+      if (++leadCalls < 10) return
+    }
+    leadCalls = 0
+    return {
+      additionalContext:
+        'Fusion: check your open todo against the evidence. Mark verified milestones now, before further delegation or final delivery. Leave unresolved work open. No need to wake the Sidekick.',
+    }
+  })
   // One nudge per user request. Keep parallel edits in the same model turn together.
   let remind = true
   let redirected = false
@@ -277,7 +314,16 @@ export default function fusion(pi: ExtensionAPI): void {
     prefs = defaults
     recovery.restore()
     child = detached = undefined
+    openTodos = false
+    leadCalls = 0
     for (const entry of ctx.sessionManager.getBranch()) {
+      if (
+        entry.type === 'message' &&
+        entry.message.role === 'toolResult' &&
+        entry.message.toolName === 'todo' &&
+        !entry.message.isError
+      )
+        observeTodo(entry.message.details)
       if (entry.type !== 'custom') continue
       if (entry.customType === UI) prefs = entry.data as typeof defaults
       if (entry.customType === 'omp-fusion-lite.recovery') recovery.restore(entry.data)

@@ -173,6 +173,62 @@ function setup() {
   return { ...h, command, spawn, prompt, end, projectWrite }
 }
 
+it('checks open Lead todos on delivery without counting waits, errors, dispatch or steering', async () => {
+  const h = setup()
+  await h.command()
+  const result = (toolName: string, details = {}, isError = false, input = {}) =>
+    h.emit('tool_result', { toolName, details, isError, input, content: [] })
+  const wait = (status: string, type = 'task') => result('wait', { jobs: [{ type, status }] })
+  const open = { phases: [{ tasks: [{ status: 'completed' }] }, { tasks: [{ status: 'pending' }] }] }
+  expect(wait('completed')).toBeUndefined()
+  result('todo', open)
+  for (let i = 0; i < 9; i++) expect(result('read')).toBeUndefined()
+  expect(result('task', { async: { jobId: 'Review' } })).toBeUndefined()
+  expect(result('write', {}, false, { path: 'agent://Sidekick' })).toBeUndefined()
+  expect(result('read', {}, true)).toBeUndefined()
+  expect(wait('completed', 'bash')).toBeUndefined()
+  expect(wait('running')).toBeUndefined()
+  expect(result('todo', { ...open, op: 'view' })).toBeUndefined()
+  expect(result('read')?.additionalContext).toContain('todo')
+  expect(wait('completed')?.additionalContext).toContain('todo')
+  result('todo', { phases: [], uncommitted: 'stale' })
+  expect(result('task', { results: [{ exitCode: 0, agent: 'reviewer' }] })?.additionalContext).toContain(
+    'todo',
+  )
+  result('todo', { phases: [{ tasks: [{ status: 'completed' }, { status: 'abandoned' }] }] })
+  expect(wait('completed')).toBeUndefined()
+  result('todo', open)
+  h.emit('session_clear')
+  expect(wait('completed')).toBeUndefined()
+})
+
+it('restores open native milestones only for a Fusion Lead on the current branch', async () => {
+  const h = setup()
+  await h.command()
+  const delivered = () =>
+    h.emit('tool_result', {
+      toolName: 'wait',
+      content: [],
+      details: { jobs: [{ type: 'task', status: 'completed' }] },
+    })
+  h.entries.push({
+    type: 'message',
+    message: {
+      role: 'toolResult',
+      toolName: 'todo',
+      details: { phases: [{ tasks: [{ status: 'in_progress' }] }] },
+    },
+  })
+  await h.emit('session_start')
+  expect(delivered()?.additionalContext).toContain('todo')
+  await h.setModel(h.model)
+  expect(delivered()).toBeUndefined()
+  await h.setModel(h.auto)
+  h.entries.length = 0
+  h.emit('session_branch')
+  expect(delivered()).toBeUndefined()
+})
+
 it.each([true, false])(
   'preserves the first reminder after reviewer and wait, history=%s',
   async (history) => {

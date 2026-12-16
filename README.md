@@ -42,6 +42,8 @@ For multi-step work, the Sidekick reports its own steps through `sidekick_todo`.
 
 While the checklist is open, Fusion reminds the worker to check progress on the first command after edits or after ten successful operations without an update. Reminders never check items off, wake the Lead or block delivery.
 
+For an open main checklist, Fusion prompts the Lead to review verified progress when a worker or reviewer delivers results and after ten successful operations without a checklist update. Waiting and sending instructions do not count toward that interval.
+
 Unset roles fall back from `lead` to `task` and from `sidekick` to `smol`. Use `/fusion sidekick` to change just the worker before dispatch. Optional cache keepalive is off by default and limited to supported Magpie models. It can incur additional charges.
 
 Use `/fusion ui` for display options, `/fusion usage` for session costs and `/fusion language zh` for Chinese. Run `/fusion off` to return to the Lead model.
