@@ -173,6 +173,7 @@ export function registerStatus(
     docked = false
   let panel: Panel | undefined, root: string | undefined, lastRows: string | undefined
   let lastTodo: Panel['todo']
+  let lastTheme: ExtensionContext['ui']['theme'] | undefined
   let owner: ExtensionContext | undefined
   function currentPanel(agent: ExtensionContext['agent'], model?: string) {
     if (!owner || owner.agent.id !== agent.parentId || partner().id !== agent.id) return
@@ -206,7 +207,8 @@ export function registerStatus(
     const live = panel
     const rows = panelRows(live, model, ctx.ui.theme.symbols, now, 120)
     const text = rows.join('\n')
-    if (text === lastRows && anchor === wait && lastTodo === live.todo) return
+    if (text === lastRows && anchor === wait && lastTodo === live.todo && lastTheme === ctx.ui.theme) return
+    lastTheme = ctx.ui.theme
     lastTodo = live.todo
     anchor = wait
     lastRows = text

@@ -131,7 +131,16 @@ export function host() {
         async (_title: string, _options: unknown[]): Promise<string | undefined> => 'magpie/worker',
       ),
       theme: {
-        style: (style: string, text: string) => `\x1b[${style === 'accent' ? 36 : 2}m${text}\x1b[0m`,
+        hex: (key: string) =>
+          ({
+            accent: '#00aaff',
+            success: '#00ff00',
+            dim: '#888888',
+            syntaxNumber: '#ffaa00',
+            syntaxString: '#00ff00',
+            syntaxType: '#888888',
+          })[key] ?? '#00aaff',
+        style: (style: string, text: string) => `\x1b[${style === 'syntaxNumber' ? 33 : 2}m${text}\x1b[0m`,
         symbols: {
           symbol: (key: string) =>
             ({

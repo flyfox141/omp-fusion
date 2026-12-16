@@ -276,10 +276,17 @@ it('keeps Sidekick milestones across interrupted waits without updating Lead tas
     ' │  └─  验证',
     ' └─────',
   ])
-  expect(rows[1][0].s).toBe('accent strong')
+  expect(rows[1][0].s).toBe('syntaxNumber strong')
+  expect(rows[2][0].s).toBe('syntaxNumber')
   expect(rows[3].at(-1).s).toBe('success strike')
-  expect(rows[4].at(-1).s).toBe('accent')
+  expect(rows[4].at(-1).s).toBe('syntaxNumber')
   expect(rows[5].at(-1).s).toBe('dim')
+  const original = h.ctx.ui.theme
+  h.ctx.ui.theme = { ...original, hex: (key) => (key === 'accent' ? '#ffaa00' : original.hex(key)) }
+  vi.advanceTimersByTime(400)
+  const changed = h.present({ type: 'toolCall', toolName: 'wait', id: 'first', isPartial: true }).compact.rows
+  expect(changed[1][0].s).toBe('customMessageLabel strong')
+  expect(changed[4].at(-1).s).toBe('customMessageLabel')
   h.emit('tool_execution_end', { toolName: 'wait', toolCallId: 'first' })
   await update(2)
   vi.advanceTimersByTime(400)
@@ -321,7 +328,7 @@ it('fits a themed ASCII checklist into the fallback panel without splitting wide
   )
   vi.advanceTimersByTime(400)
   const lines = h.ctx.ui.setWidget.mock.calls.at(-1)?.[1]().render(20)
-  expect(lines[3]).toContain('\x1b[36m')
+  expect(lines[3]).toContain('\x1b[33m')
   expect(plain(lines[3])).toBe(" |  '- [ ] 核对演示")
   expect(plain(lines[4])).toBe(' `-----')
   h.emit('session_shutdown')

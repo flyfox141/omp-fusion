@@ -47,9 +47,48 @@ function spans(raw: string, index: number) {
 }
 type Round = { child: string; count: number; since: number; todo?: { items: string[]; done: number } }
 
+type Theme = ExtensionContext['ui']['theme']
+const checklistColors = new WeakMap<Theme, string>()
+
+function checklistColor(theme: Theme) {
+  const cached = checklistColors.get(theme)
+  if (cached) return cached
+  const accent = theme.hex('accent')
+  const success = theme.hex('success')
+  const dim = theme.hex('dim')
+  const rgb = (hex: string) => parseInt(hex.slice(-6), 16)
+  const lead = rgb(accent)
+  let best = 'customMessageLabel'
+  let distance = 0
+  // subagent1…6 are optional even in built-in themes such as Titanium.
+  for (const key of [
+    'customMessageLabel',
+    'syntaxNumber',
+    'syntaxKeyword',
+    'syntaxType',
+    'syntaxString',
+    'mdHeading',
+  ]) {
+    const hex = theme.hex(key)
+    if (hex === success || hex === dim) continue
+    const color = rgb(hex)
+    const dr = (color >> 16) - (lead >> 16)
+    const dg = ((color >> 8) & 255) - ((lead >> 8) & 255)
+    const db = (color & 255) - (lead & 255)
+    const score = dr * dr + dg * dg + db * db
+    if (score > distance) {
+      best = key
+      distance = score
+    }
+  }
+  checklistColors.set(theme, best)
+  return best
+}
+
 function checklist(ctx: ExtensionContext, todo: NonNullable<Round['todo']>) {
   const { items, done } = todo
   const { symbols } = ctx.ui.theme
+  const color = checklistColor(ctx.ui.theme)
   const branch = symbols.symbol('tree.branch')
   const vertical = symbols.symbol('tree.vertical')
   const tail = Array.from(symbols.symbol('tree.hook') + symbols.symbol('tree.horizontal').repeat(5)).slice(
@@ -58,19 +97,19 @@ function checklist(ctx: ExtensionContext, todo: NonNullable<Round['todo']>) {
   )
   const filled = Math.round((done * (items.length + 1 + tail.length)) / items.length)
   const rows = [
-    [{ t: 'TODO', s: 'accent strong' }],
+    [{ t: 'TODO', s: `${color} strong` }],
     [
-      { t: ` ${branch} `, s: filled ? 'accent' : 'dim' },
-      { t: 'Tasks', s: 'accent strong' },
+      { t: ` ${branch} `, s: filled ? color : 'dim' },
+      { t: 'Tasks', s: `${color} strong` },
       { t: ` · ${done}/${items.length}`, s: 'dim' },
     ],
   ]
   items.forEach((item, i) => {
     const twig = i === items.length - 1 ? symbols.symbol('tree.last') : branch
-    const state = i < done ? 'success' : i === done ? 'accent' : 'dim'
+    const state = i < done ? 'success' : i === done ? color : 'dim'
     const box = symbols.symbol(i < done ? 'checkbox.checked' : 'checkbox.unchecked')
     rows.push([
-      { t: ` ${vertical}  `, s: i + 1 < filled ? 'accent' : 'dim' },
+      { t: ` ${vertical}  `, s: i + 1 < filled ? color : 'dim' },
       { t: `${twig} `, s: 'dim' },
       { t: `${box} `, s: state },
       { t: item, s: i < done ? 'success strike' : state },
@@ -78,7 +117,7 @@ function checklist(ctx: ExtensionContext, todo: NonNullable<Round['todo']>) {
   })
   const bend = Math.max(0, filled - items.length - 1)
   rows.push([
-    { t: ' ' + tail.slice(0, bend).join(''), s: 'accent' },
+    { t: ' ' + tail.slice(0, bend).join(''), s: color },
     { t: tail.slice(bend).join(''), s: 'dim' },
   ])
   return rows
