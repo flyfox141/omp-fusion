@@ -37,7 +37,7 @@ it('shows the paired child’s last six calls in the main session, including err
   expect(rows()[0]).toContain('Sidekick · actual')
   expect(rows()[1]).toMatch(/.*read.*文件2.ts.*0.2s/)
   expect(rows()[4]).toMatch(/.*文件5.ts/)
-  expect(rows()[6]).toMatch(/[󱑖󱑋󱑌󱑍].*文件7.ts/u)
+  expect(rows()[6]).toMatch(/.*文件7.ts/)
   expect(sub.ctx.ui.setWidget).not.toHaveBeenCalled()
   main.running.length = 0
   vi.advanceTimersByTime(200)
@@ -267,6 +267,19 @@ it('keeps Sidekick milestones across interrupted waits without updating Lead tas
   const before = h.entries.length
   await update(1)
   expect(show('first')).toMatch(/1\/3.*实现/)
+  const rows = h.present({ type: 'toolCall', toolName: 'wait', id: 'first', isPartial: true }).compact.rows
+  expect(rows.slice(1, 7).map((row: { t: string }[]) => row.map((p) => p.t).join(''))).toEqual([
+    'TODO',
+    ' ├─ Tasks · 1/3',
+    ' │  ├─  设计',
+    ' │  ├─  实现',
+    ' │  └─  验证',
+    ' └─────',
+  ])
+  expect(rows[1][0].s).toBe('accent strong')
+  expect(rows[3].at(-1).s).toBe('success strike')
+  expect(rows[4].at(-1).s).toBe('accent')
+  expect(rows[5].at(-1).s).toBe('dim')
   h.emit('tool_execution_end', { toolName: 'wait', toolCallId: 'first' })
   await update(2)
   vi.advanceTimersByTime(400)
@@ -285,6 +298,34 @@ it('keeps Sidekick milestones across interrupted waits without updating Lead tas
   h.emit('session_shutdown')
 })
 
+it('fits a themed ASCII checklist into the fallback panel without splitting wide labels', async () => {
+  const h = await fallbackWait(),
+    sub = worker()
+  const old = h.ctx.ui.theme.symbols.symbol
+  h.ctx.ui.theme.symbols.symbol = (key) =>
+    ({
+      'tree.branch': '|-',
+      'tree.last': "'-",
+      'tree.vertical': '|',
+      'tree.hook': '`-',
+      'tree.horizontal': '-',
+      'checkbox.unchecked': '[ ]',
+    })[key] ?? old(key)
+  const tool = vi.mocked(sub.pi.registerTool).mock.calls.find(([t]) => t.name === 'sidekick_todo')![0]
+  await tool.execute(
+    't',
+    { items: ['核对演示版和讲义的间距'], done: 0 },
+    undefined,
+    undefined,
+    sub.ctx as unknown as ExtensionContext,
+  )
+  vi.advanceTimersByTime(400)
+  const lines = h.ctx.ui.setWidget.mock.calls.at(-1)?.[1]().render(20)
+  expect(lines[3]).toContain('\x1b[36m')
+  expect(plain(lines[3])).toBe(" |  '- [ ] 核对演示")
+  expect(plain(lines[4])).toBe(' `-----')
+  h.emit('session_shutdown')
+})
 it('uses width-aware fallback when presenters are disabled and preserves duration', async () => {
   const h = await setup(),
     sub = worker()
@@ -307,7 +348,7 @@ it.each([
   [undefined, 80],
   [125, 125],
   [0, 0],
-] as const)('uses activity dots in the footer and wait circles at cadence %s', async (interval, ms) => {
+] as const)('animates only the footer dots at cadence %s', async (interval, ms) => {
   motion.spinnerInterval = interval
   const h = await setup(),
     sub = worker()
@@ -321,10 +362,9 @@ it.each([
         .find((s: string) => s.includes('actual')) as string,
     )[0]
   const first = glyph()
-  const { activityFrames, spinnerFrames } = h.ctx.ui.theme.symbols
-  const initialCircle = Array.from(card()[0][0].t)[0]
+  const { activityFrames } = h.ctx.ui.theme.symbols
   expect(activityFrames).toContain(first)
-  expect(spinnerFrames).toContain(initialCircle)
+  expect(card()[0][0].t).toMatch(/^ Sidekick/)
   vi.advanceTimersByTime(ms ? ms - 1 : 400)
   expect(glyph()).toBe(first)
   sub.emit('tool_execution_start', { toolName: 'read', toolCallId: 'r', args: { path: 'abc' } })
@@ -332,9 +372,32 @@ it.each([
   if (ms) expect(glyph()).not.toBe(first)
   else expect(glyph()).toBe(first)
   expect(activityFrames).toContain(glyph())
-  expect(spinnerFrames).toContain(card()[1][0].t)
-  if (ms) expect(card()[1][0].t).not.toBe(initialCircle)
-  else expect(card()[1][0].t).toBe(initialCircle)
+  expect(card()[0][0].t).toMatch(/^ Sidekick/)
+  expect(card()[1][0].t).toBe('')
+  h.emit('session_shutdown')
+})
+it('keeps whole tool markers and styles when switching themes during a wait', async () => {
+  const h = await setup(),
+    sub = worker()
+  h.emit('tool_execution_start', { toolName: 'wait', toolCallId: 'w' })
+  for (const id of ['ok', 'failed', 'active']) {
+    sub.emit('tool_execution_start', { toolName: 'read', toolCallId: id, args: { path: id } })
+    if (id !== 'active')
+      sub.emit('tool_execution_end', { toolName: 'read', toolCallId: id, isError: id === 'failed' })
+  }
+  for (const [running, success, error] of [
+    ['⟳', '✔', '✘'],
+    ['[~]', '[+]', '[-]'],
+  ]) {
+    h.ctx.ui.theme.symbols.symbol = (key: string) =>
+      ({ 'status.running': running, 'status.success': success, 'status.error': error })[key]!
+    vi.advanceTimersByTime(400)
+    const rows = h.present({ type: 'toolCall', toolName: 'wait', id: 'w', isPartial: true }).compact.rows
+    expect(rows[0][0].t.startsWith(running + ' Sidekick')).toBe(true)
+    expect(rows[1][0]).toEqual({ t: success, s: 'success' })
+    expect(rows[2][0]).toEqual({ t: error, s: 'error' })
+    expect(rows[3][0].t).toBe(running)
+  }
   h.emit('session_shutdown')
 })
 async function setup() {

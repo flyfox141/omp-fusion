@@ -54,7 +54,7 @@ interface Activity {
   failed?: boolean
 }
 interface Panel {
-  todo?: { summary: string; rows: string[] }
+  todo?: { items: string[]; done: number }
   child: string
   since: number
   calls: Activity[]
@@ -69,11 +69,18 @@ function childPanel(ctx: ExtensionContext) {
   const root = sessionRoot(ctx)
   return root ? panels.get(root)?.(ctx.agent) : undefined
 }
-function panelRows(panel: Panel, model: string, spinner: string, now: number, width: number) {
+function panelRows(
+  panel: Panel,
+  model: string,
+  symbols: ExtensionContext['ui']['theme']['symbols'],
+  now: number,
+  width: number,
+) {
+  const running = symbols.symbol('status.running')
   const rows = [
     BOLD +
-      (panel.active.size === 0 ? spinner + ' ' : '') +
-      'Sidekick · ' +
+      running +
+      ' Sidekick · ' +
       model.split('/').at(-1) +
       RESET +
       DIM +
@@ -83,14 +90,15 @@ function panelRows(panel: Panel, model: string, spinner: string, now: number, wi
       elapsed(panel.since, now) +
       RESET,
   ]
-  if (panel.todo) {
-    rows[0] += ' · ' + panel.todo.summary
-    rows.push(...panel.todo.rows)
-  }
   const start = panel.todo ? Math.max(0, panel.calls.length - 2) : 0
   for (let i = start; i < panel.calls.length; i++) {
     const call = panel.calls[i]
-    const mark = call.end === undefined ? GREEN + spinner : call.failed ? '\x1b[31m\uf00d' : GREEN + '\uf00c'
+    const mark =
+      call.end === undefined
+        ? '\x1b[36m' + running
+        : call.failed
+          ? '\x1b[31m' + symbols.symbol('status.error')
+          : GREEN + symbols.symbol('status.success')
     const time =
       call.end === undefined
         ? DIM + bi('  执行中 ', '  running ') + elapsed(call.start, now) + RESET
@@ -155,18 +163,16 @@ export function registerStatus(
         throw new Error('Use 1–5 nonempty steps and a valid completed count.')
       const summary = `${done}/${steps.length}`
       const live = childPanel(ctx)
-      if (live)
-        live.todo = {
-          summary,
-          rows: steps.map((item, i) => (i < done ? '✓ ' : i === done ? '› ' : '· ') + item),
-        }
-      return { content: [{ type: 'text', text: summary }], details: { items: steps, done } }
+      const details = { items: steps, done }
+      if (live) live.todo = details
+      return { content: [{ type: 'text', text: summary }], details }
     },
   })
   const inline = transcript(pi)
   let anchor: string | undefined,
     docked = false
   let panel: Panel | undefined, root: string | undefined, lastRows: string | undefined
+  let lastTodo: Panel['todo']
   let owner: ExtensionContext | undefined
   function currentPanel(agent: ExtensionContext['agent'], model?: string) {
     if (!owner || owner.agent.id !== agent.parentId || partner().id !== agent.id) return
@@ -184,14 +190,7 @@ export function registerStatus(
     if (docked) ctx.ui.setWidget('fusion-live', undefined)
     docked = false
   }
-  function showPanel(
-    ctx: ExtensionContext,
-    id: string,
-    start: number,
-    model: string,
-    spinner: string,
-    now: number,
-  ) {
+  function showPanel(ctx: ExtensionContext, id: string, start: number, model: string, now: number) {
     if (!panel || panel.child !== id || panel.since !== start) {
       hidePanel(ctx)
       panel = { child: id, since: start, calls: [], count: 0, lastActivity: start, active: new Set() }
@@ -205,9 +204,10 @@ export function registerStatus(
       return
     }
     const live = panel
-    const rows = panelRows(live, model, spinner, now, 120)
+    const rows = panelRows(live, model, ctx.ui.theme.symbols, now, 120)
     const text = rows.join('\n')
-    if (text === lastRows && anchor === wait) return
+    if (text === lastRows && anchor === wait && lastTodo === live.todo) return
+    lastTodo = live.todo
     anchor = wait
     lastRows = text
     if (inline.display(ctx, wait, live, rows)) {
@@ -218,7 +218,10 @@ export function registerStatus(
     docked = true
     ctx.ui.setWidget(
       'fusion-live',
-      () => ({ render: (width: number) => panelRows(live, model, spinner, now, width) }),
+      () => ({
+        render: (width: number) =>
+          inline.widgetRows(ctx, panelRows(live, model, ctx.ui.theme.symbols, now, width), width),
+      }),
       { placement: 'aboveEditor' },
     )
   }
@@ -259,9 +262,8 @@ export function registerStatus(
     }
     const now = Date.now()
     const tick = cadence ? Math.floor(now / cadence) : 0
-    const { spinnerFrames, activityFrames } = ctx.ui.theme.symbols
-    if (live && job && id)
-      showPanel(ctx, id, job.startTime, actual ?? selected, spinnerFrames[tick % spinnerFrames.length], now)
+    const { activityFrames } = ctx.ui.theme.symbols
+    if (live && job && id) showPanel(ctx, id, job.startTime, actual ?? selected, now)
     else hidePanel(ctx)
     const lead = since !== undefined && waits.size === 0
     const text = !statusBar

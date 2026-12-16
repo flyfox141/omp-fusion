@@ -28,23 +28,66 @@ export function cut(text: string, width: number) {
 function spans(raw: string, index: number) {
   const t = plain(raw)
   if (!index) return [{ t, s: 'muted' }]
-  const mark = t[0]
-  if (mark === '' || mark === '')
-    return [
-      { t: mark, s: mark === '' ? 'success' : 'error' },
-      { t: t.slice(1), s: 'muted' },
-    ]
-  if (raw.startsWith('\x1b[32m')) {
+  const style = raw.startsWith('\x1b[32m')
+    ? 'success'
+    : raw.startsWith('\x1b[31m')
+      ? 'error'
+      : raw.startsWith('\x1b[36m')
+        ? 'accent'
+        : undefined
+  if (style) {
     const end = t.indexOf(' ')
-    if (end > 0) return [{ t: t.slice(0, end) }, { t: t.slice(end), s: 'muted' }]
+    if (end > 0)
+      return [
+        { t: t.slice(0, end), s: style },
+        { t: t.slice(end), s: 'muted' },
+      ]
   }
   return [{ t, s: raw.startsWith('\x1b[33m') ? 'warning' : 'muted' }]
 }
-type Round = { child: string; count: number; since: number }
+type Round = { child: string; count: number; since: number; todo?: { items: string[]; done: number } }
+
+function checklist(ctx: ExtensionContext, todo: NonNullable<Round['todo']>) {
+  const { items, done } = todo
+  const { symbols } = ctx.ui.theme
+  const branch = symbols.symbol('tree.branch')
+  const vertical = symbols.symbol('tree.vertical')
+  const tail = Array.from(symbols.symbol('tree.hook') + symbols.symbol('tree.horizontal').repeat(5)).slice(
+    0,
+    6,
+  )
+  const filled = Math.round((done * (items.length + 1 + tail.length)) / items.length)
+  const rows = [
+    [{ t: 'TODO', s: 'accent strong' }],
+    [
+      { t: ` ${branch} `, s: filled ? 'accent' : 'dim' },
+      { t: 'Tasks', s: 'accent strong' },
+      { t: ` · ${done}/${items.length}`, s: 'dim' },
+    ],
+  ]
+  items.forEach((item, i) => {
+    const twig = i === items.length - 1 ? symbols.symbol('tree.last') : branch
+    const state = i < done ? 'success' : i === done ? 'accent' : 'dim'
+    const box = symbols.symbol(i < done ? 'checkbox.checked' : 'checkbox.unchecked')
+    rows.push([
+      { t: ` ${vertical}  `, s: i + 1 < filled ? 'accent' : 'dim' },
+      { t: `${twig} `, s: 'dim' },
+      { t: `${box} `, s: state },
+      { t: item, s: i < done ? 'success strike' : state },
+    ])
+  })
+  const bend = Math.max(0, filled - items.length - 1)
+  rows.push([
+    { t: ' ' + tail.slice(0, bend).join(''), s: 'accent' },
+    { t: tail.slice(bend).join(''), s: 'dim' },
+  ])
+  return rows
+}
 export function transcript(pi: ExtensionAPI) {
   let current: string | undefined,
     seen = false,
     rows: ReturnType<typeof spans>[] = []
+  let tree: ReturnType<typeof checklist> = []
   const rounds = new Map<string, Round>()
   const summaries = new Map<string, string>()
   pi.registerTranscriptPresenter((block) => {
@@ -91,8 +134,26 @@ export function transcript(pi: ExtensionAPI) {
       current = id
       rounds.set(id, { child: round.child, count: round.count, since: round.since })
       rows = lines.map(spans)
+      tree = round.todo ? checklist(ctx, round.todo) : []
+      rows.splice(1, 0, ...tree)
       ctx.ui.refreshTranscript([id])
       return seen
+    },
+    widgetRows(ctx: ExtensionContext, lines: string[], width: number) {
+      // Reuse the same themed spans when the host cannot present an inline wait.
+      if (!tree.length) return lines
+      const rendered = tree.map((row) => {
+        let remaining = width
+        return row
+          .map(({ t, s }) => {
+            const text = cut(t, remaining)
+            remaining -= cells(text)
+            return ctx.ui.theme.style(s, text)
+          })
+          .join('')
+      })
+      lines.splice(1, 0, ...rendered)
+      return lines
     },
     finish(ctx: ExtensionContext, id: string, elapsed: (since: number, now: number) => string) {
       const round = rounds.get(id)

@@ -130,7 +130,25 @@ export function host() {
       select: vi.fn(
         async (_title: string, _options: unknown[]): Promise<string | undefined> => 'magpie/worker',
       ),
-      theme: { symbols: { spinnerFrames: ['󱑖', '󱑋', '󱑌', '󱑍'], activityFrames: ['⠋', '⠙', '⠹'] } },
+      theme: {
+        style: (style: string, text: string) => `\x1b[${style === 'accent' ? 36 : 2}m${text}\x1b[0m`,
+        symbols: {
+          symbol: (key: string) =>
+            ({
+              'status.running': '',
+              'status.success': '',
+              'status.error': '',
+              'tree.branch': '├─',
+              'tree.last': '└─',
+              'tree.vertical': '│',
+              'tree.horizontal': '─',
+              'tree.hook': '└',
+              'checkbox.checked': '',
+              'checkbox.unchecked': '',
+            })[key]!,
+          activityFrames: ['⠋', '⠙', '⠹'],
+        },
+      },
       setStatus: vi.fn(),
       setWidget: vi.fn(),
       refreshTranscript: vi.fn((ids: string[]) =>
