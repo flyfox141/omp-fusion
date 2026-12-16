@@ -40,6 +40,8 @@ The bundled `fusion-sidekick` can edit files and run commands with OMP permissio
 
 For multi-step work, the Sidekick reports its own steps through `sidekick_todo`. The `wait` panel shows reported progress and the two latest tool calls. Interrupting a wait hides the panel until the next wait. The status bar can still show whether the worker is running. The Lead updates the main checklist after review.
 
+In Goal mode, the Lead waits for outstanding work and verifies the full objective before calling `goal` with `op: "complete"`. Finishing the checklist alone does not close the goal.
+
 While the checklist is open, Fusion reminds the worker to check progress on the first command after edits or after ten successful operations without an update. Reminders never check items off, wake the Lead or block delivery.
 
 For an open main checklist, Fusion prompts the Lead to review verified progress when a worker or reviewer delivers results and after ten successful operations without a checklist update. Waiting and sending instructions do not count toward that interval.
