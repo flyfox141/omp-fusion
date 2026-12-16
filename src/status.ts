@@ -54,6 +54,7 @@ interface Activity {
   failed?: boolean
 }
 interface Panel {
+  todo?: { summary: string; rows: string[] }
   child: string
   since: number
   calls: Activity[]
@@ -82,7 +83,13 @@ function panelRows(panel: Panel, model: string, spinner: string, now: number, wi
       elapsed(panel.since, now) +
       RESET,
   ]
-  for (const call of panel.calls) {
+  if (panel.todo) {
+    rows[0] += ' · ' + panel.todo.summary
+    rows.push(...panel.todo.rows)
+  }
+  const start = panel.todo ? Math.max(0, panel.calls.length - 2) : 0
+  for (let i = start; i < panel.calls.length; i++) {
+    const call = panel.calls[i]
     const mark = call.end === undefined ? GREEN + spinner : call.failed ? '\x1b[31m\uf00d' : GREEN + '\uf00c'
     const time =
       call.end === undefined
@@ -124,6 +131,38 @@ export function registerStatus(
     cadence: number | undefined,
     revision: number | undefined
   const waits = new Set<string>()
+  const z = pi.zod
+  pi.registerTool({
+    name: 'sidekick_todo',
+    label: 'Sidekick Todo',
+    hidden: true,
+    loadMode: 'essential',
+    approval: 'read',
+    description:
+      'Report your ordered steps (1–5 short items) and number of completed steps. Send the full list on each change. The next item is current.',
+    parameters: z.object({ items: z.array(z.string()), done: z.number() }),
+    async execute(_id, { items, done }: { items: string[]; done: number }, _signal, _update, ctx) {
+      if (ctx.agent.kind !== 'sub' || ctx.agent.name !== 'fusion-sidekick') throw new Error('Sidekick only')
+      const steps = items.map((item) => cut(item.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim(), 100))
+      if (
+        !steps.length ||
+        steps.length > 5 ||
+        steps.some((item) => !item) ||
+        !Number.isInteger(done) ||
+        done < 0 ||
+        done > steps.length
+      )
+        throw new Error('Use 1–5 nonempty steps and a valid completed count.')
+      const summary = `${done}/${steps.length}`
+      const live = childPanel(ctx)
+      if (live)
+        live.todo = {
+          summary,
+          rows: steps.map((item, i) => (i < done ? '✓ ' : i === done ? '› ' : '· ') + item),
+        }
+      return { content: [{ type: 'text', text: summary }], details: { items: steps, done } }
+    },
+  })
   const inline = transcript(pi)
   let anchor: string | undefined,
     docked = false
@@ -158,6 +197,13 @@ export function registerStatus(
       panel = { child: id, since: start, calls: [], count: 0, lastActivity: start, active: new Set() }
     }
     const wait = Array.from(waits).at(-1)
+    if (!wait) {
+      if (docked) ctx.ui.setWidget('fusion-live', undefined)
+      docked = false
+      anchor = undefined
+      lastRows = undefined
+      return
+    }
     const live = panel
     const rows = panelRows(live, model, spinner, now, 120)
     const text = rows.join('\n')
@@ -231,7 +277,7 @@ export function registerStatus(
         })
     if (text !== previous) ctx.ui.setStatus('fusion', text)
     previous = text
-    if ((statusBar && (lead || working)) || (live && working)) {
+    if ((statusBar && (lead || working)) || (live && working && waits.size)) {
       timer ??= ctx.setInterval(() => refresh(ctx), cadence || 200)
     } else if (timer !== undefined) {
       ctx.clearTimer(timer)
@@ -247,6 +293,7 @@ export function registerStatus(
     refresh(ctx)
   })
   pi.on('tool_execution_start', ({ toolName, args, toolCallId, intent }, ctx) => {
+    if (toolName === 'sidekick_todo') return
     if (ctx.agent.kind === 'sub') {
       const live = childPanel(ctx)
       if (!live) return
@@ -270,6 +317,7 @@ export function registerStatus(
     refresh(ctx)
   })
   pi.on('tool_execution_end', ({ toolName, toolCallId, isError }, ctx) => {
+    if (toolName === 'sidekick_todo') return
     if (ctx.agent.kind === 'sub') {
       const live = childPanel(ctx)
       if (!live) return

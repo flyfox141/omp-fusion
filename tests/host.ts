@@ -64,6 +64,8 @@ export function host() {
   }
   let activeTools = ['read', 'write', 'edit', 'task']
   const pi = {
+    zod: { object: Object, array: Array.of, string: String, number: Number },
+    registerTool: vi.fn(),
     getActiveTools: () => [...activeTools],
     setActiveTools: async (names: string[]) => {
       activeTools = [...names]

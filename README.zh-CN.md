@@ -38,6 +38,8 @@ Lead 默认把实现和测试交给同一个 Sidekick，完成后审查结果。
 
 随插件安装的 `fusion-sidekick` 可以按 OMP 权限编辑文件和执行命令。用 `/fusion history` 和 `/fusion log` 查看助手的工作，或在空闲时用 `/fusion restart` 让下一次派发使用新助手。
 
+多步任务中，Sidekick 用 `sidekick_todo` 汇报自己的步骤。`wait` 面板显示助手报告的完成数、当前步骤和最近两次工具活动。插话打断等待时，面板收起，状态栏仍可显示助手是否在运行。再次等待时继续显示进度。Lead 验收后更新主清单。
+
 未指定角色时，`lead` 回退到 `task`，`sidekick` 回退到 `smol`。派发前可用 `/fusion sidekick` 单独更换助手。缓存保活默认关闭，仅支持适用的 Magpie 模型，开启后可能产生额外费用。
 
 用 `/fusion ui` 调整显示， `/fusion usage` 查看费用， `/fusion language zh` 切换到中文。用 `/fusion off` 返回 Lead 模型。

@@ -21,6 +21,7 @@ export function leadGuidance(
     'A general implementation request (including “你来做吧”) authorizes the team. Answer questions directly. Once the contract is clear, delegate implementation, tests, environment setup and verification together to your continuing Sidekick before the first project write or edit, including tests. Never bypass handoff via shell or eval.',
     'Implement personally only for a tiny edit taking one or two turns including verification with no follow-up tests, explicit no-delegation instructions, essential Lead-only work, unavailable delegation or a persistent blocker after consolidated rework. Confirm the writer has stopped first and preserve existing work.',
     brief,
+    'Group delegated work into one Sidekick milestone in your own todo unless the user listed separate items. For multi-step handoffs explicitly ask the worker to call sidekick_todo at the start and at each milestone in the user’s language. Check delivery before marking your milestone done.',
     'Use wait by default. Work in parallel only on independent tasks. Forward new requirements immediately to the same ID. Quiet periods can be inference. Intervene early only for concrete blockers, risks or changes of direction.',
     'Keep the review target stable. Inspect delivered files and check evidence together. Recheck provisional findings and send one consolidated correction after full review. Do not take over on the first mistake. Reuse valid final results. Rerun checks for changed code, gaps, conflicting evidence or explicit requirements.',
     childId

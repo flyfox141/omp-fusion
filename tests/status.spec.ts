@@ -1,5 +1,6 @@
 import { it, expect, vi, afterEach } from 'vitest'
 import { stripVTControlCharacters as plain } from 'node:util'
+import type { ExtensionContext } from '@oh-my-pi/pi-coding-agent'
 import { host, motion } from './host.js'
 import { renderStatus } from '../src/status.js'
 import fusion from '../src/index.js'
@@ -15,7 +16,7 @@ it('renders two distinct running clocks and short model names', () => {
   expect(text).toContain('\x1b[32m')
 })
 it('shows the paired child’s last six calls in the main session, including errors and durations', async () => {
-  const main = await setup()
+  const main = await fallbackWait()
   const sub = host()
   sub.ctx.agent = { kind: 'sub', name: 'fusion-sidekick', id: 'P', parentId: 'Main' }
   fusion(sub.pi)
@@ -51,7 +52,7 @@ it('shows the paired child’s last six calls in the main session, including err
   expect(rows()).toEqual([])
 })
 it('isolates other agents and sessions and omits command bodies', async () => {
-  const main = await setup(),
+  const main = await fallbackWait(),
     sub = host()
   fusion(sub.pi)
   const call = (intent: string) =>
@@ -97,6 +98,8 @@ it('matches a cold-revived child by shared artifacts root despite distinct sessi
   h.ctx.localProtocolOptions.getArtifactsDir = () => '/shared/parent'
   h.emit('session_start')
   h.emit('turn_start')
+  h.ctx.ui.refreshTranscript.mockImplementation(() => [])
+  h.emit('tool_execution_start', { toolName: 'wait', toolCallId: 'cold' })
   const sub = host()
   sub.ctx.agent = { kind: 'sub', name: 'fusion-sidekick', id: 'P', parentId: 'Main' }
   sub.ctx.localProtocolOptions = {
@@ -109,6 +112,12 @@ it('matches a cold-revived child by shared artifacts root despite distinct sessi
   expect(h.ctx.ui.setWidget.mock.calls.at(-1)?.[1]?.().render(80).join(' ') ?? '').toContain('cold.txt')
   h.emit('session_shutdown')
 })
+async function fallbackWait() {
+  const h = await setup()
+  h.ctx.ui.refreshTranscript.mockImplementation(() => [])
+  h.emit('tool_execution_start', { toolName: 'wait', toolCallId: 'fallback' })
+  return h
+}
 function worker() {
   const h = host()
   h.ctx.agent = { kind: 'sub', name: 'fusion-sidekick', id: 'P', parentId: 'Main' }
@@ -146,6 +155,8 @@ it.each(['cancel', 'legacy'])(
     }
     send('agent://P')
     h.running.push({ type: 'task', agentId: 'P', startTime: Date.now() })
+    h.ctx.ui.refreshTranscript.mockImplementation(() => [])
+    h.emit('tool_execution_start', { toolName: 'wait', toolCallId: 'resume' })
     sub.emit('turn_start')
     sub.emit('tool_execution_start', { toolName: 'read', toolCallId: 'z', args: { path: 'resume.ts' } })
     vi.advanceTimersByTime(400)
@@ -156,7 +167,7 @@ it.each(['cancel', 'legacy'])(
   },
 )
 it('distinguishes silent periods from long tools and clears the hint on activity', async () => {
-  const h = await setup(),
+  const h = await fallbackWait(),
     sub = worker()
   vi.advanceTimersByTime(59800)
   expect(panelText(h)).not.toContain('No new tool activity')
@@ -230,9 +241,50 @@ it('keeps the original tool visible on interrupted or unrelated waits', async ()
     result: { content: [{ type: 'text', text: 'Wait interrupted by message.' }] },
   })
   expect(h.present({ ...block, isPartial: false })).toBeUndefined()
-  expect(panelText(h)).toContain('Sidekick')
+  vi.advanceTimersByTime(400)
+  expect(panelText(h)).toBe('')
+  expect(h.line()).toContain('actual')
   h.emit('session_shutdown')
 })
+it('keeps Sidekick milestones across interrupted waits without updating Lead tasks or docking', async () => {
+  const h = await setup(),
+    sub = worker()
+  const tool = vi.mocked(sub.pi.registerTool).mock.calls.find(([t]) => t.name === 'sidekick_todo')![0]
+  const update = (done: number) =>
+    tool.execute(
+      't',
+      { items: ['设计', '实现', '验证'], done },
+      undefined,
+      undefined,
+      sub.ctx as unknown as ExtensionContext,
+    )
+  const show = (id: string) => {
+    h.emit('tool_execution_start', { toolName: 'wait', toolCallId: id })
+    return JSON.stringify(
+      h.present({ type: 'toolCall', toolName: 'wait', id, isPartial: true })?.compact.rows,
+    )
+  }
+  const before = h.entries.length
+  await update(1)
+  expect(show('first')).toMatch(/1\/3.*实现/)
+  h.emit('tool_execution_end', { toolName: 'wait', toolCallId: 'first' })
+  await update(2)
+  vi.advanceTimersByTime(400)
+  expect(h.ctx.ui.setWidget).not.toHaveBeenCalled()
+  expect(show('second')).toMatch(/2\/3.*验证/)
+  await expect(update(4)).rejects.toThrow()
+  const long = { items: ['修订\n' + '图'.repeat(120)], done: 0 }
+  const execute = (ctx: unknown) => tool.execute('t', long, undefined, undefined, ctx as ExtensionContext)
+  await expect(execute(h.ctx)).rejects.toThrow('Sidekick only')
+  const progress = await execute(sub.ctx)
+  expect(progress.details).toEqual({ items: ['修订 ' + '图'.repeat(47)], done: 0 })
+  expect(h.entries).toHaveLength(before)
+  await update(3)
+  vi.advanceTimersByTime(200)
+  expect(show('last')).toContain('3/3')
+  h.emit('session_shutdown')
+})
+
 it('uses width-aware fallback when presenters are disabled and preserves duration', async () => {
   const h = await setup(),
     sub = worker()

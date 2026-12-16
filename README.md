@@ -38,6 +38,8 @@ Fusion can pause the Lead's first project `write` or `edit` once per request to 
 
 The bundled `fusion-sidekick` can edit files and run commands with OMP permissions. Use `/fusion history` and `/fusion log` to inspect its work, or `/fusion restart` when idle to request a fresh worker on the next dispatch.
 
+For multi-step work, the Sidekick reports its own steps through `sidekick_todo`. The `wait` panel shows reported progress and the two latest tool calls. Interrupting a wait hides the panel until the next wait. The status bar can still show whether the worker is running. The Lead updates the main checklist after review.
+
 Unset roles fall back from `lead` to `task` and from `sidekick` to `smol`. Use `/fusion sidekick` to change just the worker before dispatch. Optional cache keepalive is off by default and limited to supported Magpie models. It can incur additional charges.
 
 Use `/fusion ui` for display options, `/fusion usage` for session costs and `/fusion language zh` for Chinese. Run `/fusion off` to return to the Lead model.
