@@ -42,6 +42,8 @@ For multi-step work, the Sidekick reports its own steps through `sidekick_todo`.
 
 In Goal mode, the Lead waits for outstanding work and verifies the full objective before calling `goal` with `op: "complete"`. Finishing the checklist alone does not close the goal.
 
+After resuming, the Lead uses current tools and results to assess permissions. It can query `goal` with `op: "get"` when status is unclear. With no active goal, it delivers normally without asking you to switch roles.
+
 While the checklist is open, Fusion reminds the worker to check progress on the first command after edits or after ten successful operations without an update. Reminders never check items off, wake the Lead or block delivery.
 
 For an open main checklist, Fusion prompts the Lead to review verified progress when a worker or reviewer delivers results and after ten successful operations without a checklist update. Waiting and sending instructions do not count toward that interval.
