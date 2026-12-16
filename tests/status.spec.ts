@@ -246,6 +246,59 @@ it('keeps the original tool visible on interrupted or unrelated waits', async ()
   expect(h.line()).toContain('actual')
   h.emit('session_shutdown')
 })
+it('nudges only the working Sidekick after ten successful calls without advancing its checklist', async () => {
+  const sub = worker()
+  const tool = vi.mocked(sub.pi.registerTool).mock.calls.find(([t]) => t.name === 'sidekick_todo')![0]
+  const report = (done: number) =>
+    tool.execute(
+      't',
+      { items: ['draft', 'check'], done },
+      undefined,
+      undefined,
+      sub.ctx as unknown as ExtensionContext,
+    )
+  const read = () => sub.emit('tool_result', { toolName: 'read', input: {}, isError: false })
+  for (let i = 0; i < 10; i++) expect(read()).toBeUndefined()
+  await report(0)
+  for (let i = 0; i < 9; i++) expect(read()).toBeUndefined()
+  for (const toolName of ['wait', 'sidekick_todo', 'write'])
+    expect(sub.emit('tool_result', { toolName, input: { path: 'agent://Main' } })).toBeUndefined()
+  expect(sub.emit('tool_result', { toolName: 'edit', input: {}, isError: true })).toBeUndefined()
+  expect(read()?.additionalContext).toContain('0/2')
+  for (let i = 0; i < 9; i++) expect(read()).toBeUndefined()
+  await report(1)
+  for (let i = 0; i < 9; i++) expect(read()).toBeUndefined()
+  expect(read()?.additionalContext).toContain('1/2')
+  await report(2)
+  for (let i = 0; i < 12; i++) expect(read()).toBeUndefined()
+  await report(0)
+  for (let i = 0; i < 9; i++) expect(read()).toBeUndefined()
+  expect(read()?.additionalContext).toContain('0/2')
+  sub.emit('agent_end')
+  for (let i = 0; i < 10; i++) expect(read()).toBeUndefined()
+})
+
+it('nudges on the first edit-to-command transition only once per reported stage', async () => {
+  const sub = worker()
+  const tool = vi.mocked(sub.pi.registerTool).mock.calls.find(([t]) => t.name === 'sidekick_todo')![0]
+  await tool.execute(
+    't',
+    { items: ['draft', 'check'], done: 1 },
+    undefined,
+    undefined,
+    sub.ctx as unknown as ExtensionContext,
+  )
+  const call = (toolName: string) => sub.emit('tool_result', { toolName, input: { path: 'a.ts' } })
+  expect(call('bash')).toBeUndefined()
+  call('write')
+  call('read')
+  expect(call('bash')?.additionalContext).toContain('sidekick_todo')
+  call('edit')
+  expect(call('bash')).toBeUndefined()
+  sub.ctx.agent.name = 'reviewer'
+  for (let i = 0; i < 12; i++) expect(call('read')).toBeUndefined()
+})
+
 it('keeps Sidekick milestones across interrupted waits without updating Lead tasks or docking', async () => {
   const h = await setup(),
     sub = worker()

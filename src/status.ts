@@ -139,6 +139,28 @@ export function registerStatus(
     cadence: number | undefined,
     revision: number | undefined
   const waits = new Set<string>()
+  // Local to the worker, including headless runs without a parent wait panel.
+  let progress: { summary: string; calls: number; edited: boolean; reminded: boolean } | undefined
+  pi.on('agent_end', () => {
+    progress = undefined
+  })
+  pi.on('tool_result', (event, ctx) => {
+    if (!progress || event.isError || ctx.agent.kind !== 'sub' || ctx.agent.name !== 'fusion-sidekick') return
+    const tool = event.toolName
+    if (tool === 'sidekick_todo' || tool === 'wait') return
+    if (tool === 'edit' || tool === 'write') {
+      if (typeof event.input.path === 'string' && /^agent:\/\//i.test(event.input.path)) return
+      progress.edited = true
+    }
+    // A shell call after edits is a chance to check progress, not proof of completion.
+    const checkpoint = tool === 'bash' && progress.edited && !progress.reminded
+    if (++progress.calls < 10 && !checkpoint) return
+    progress.calls = 0
+    progress.reminded = true
+    return {
+      additionalContext: `Fusion: sidekick_todo still shows ${progress.summary}. Update it if a step is complete. Otherwise keep working. Before delivery, reconcile verified steps and report any unfinished work.`,
+    }
+  })
   const z = pi.zod
   pi.registerTool({
     name: 'sidekick_todo',
@@ -162,6 +184,7 @@ export function registerStatus(
       )
         throw new Error('Use 1–5 nonempty steps and a valid completed count.')
       const summary = `${done}/${steps.length}`
+      progress = done === steps.length ? undefined : { summary, calls: 0, edited: false, reminded: false }
       const live = childPanel(ctx)
       const details = { items: steps, done }
       if (live) live.todo = details
