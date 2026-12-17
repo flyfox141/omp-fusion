@@ -8,7 +8,7 @@ This is the successor to `omp-model-fusion` v0.1.0. The old strict work-order mo
 
 ## Get started
 
-Use OMP 19.6.1 and authenticate both models in OMP. Each provider may bill requests and receive project content.
+OMP 19.7.0 is the tested baseline. Authenticate both models in OMP. Each provider may bill requests and receive project content.
 
 Disable or uninstall an older plugin that registers `fusion/auto` before installing, including `omp-model-fusion` or `omp-fusion-lite`.
 
@@ -55,6 +55,8 @@ Use `/fusion ui` for display options, `/fusion usage` for session costs and `/fu
 Works independently or alongside [omp-orchestrator](https://github.com/flyfox141/omp-orchestrator).
 
 ## Development
+
+[OMP compatibility](https://github.com/flyfox141/omp-fusion/actions/workflows/omp-compatibility.yml) runs on pushes to `main`, pull requests, daily and on demand. Before upgrading, check that both `pinned` and `latest` pass and confirm the SDK versions in the run summary. These jobs run type checks and tests with a simulated host. They use no model credentials and never upgrade your OMP installation. Verify live handoffs after an upgrade.
 
 Node.js 24 · pnpm 11
 

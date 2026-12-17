@@ -8,7 +8,7 @@
 
 ## 快速开始
 
-建议使用 OMP 19.6.1，先在 OMP 中完成两个模型的认证。模型供应商可能收到项目内容，调用费用按各自的计费规则计算。
+已实测的基准版本为 OMP 19.7.0。请先在 OMP 中完成两个模型的认证。模型供应商可能收到项目内容，调用费用按各自的计费规则计算。
 
 请先禁用或卸载注册了 `fusion/auto` 的旧插件，包括 `omp-model-fusion` 或 `omp-fusion-lite`。
 
@@ -55,6 +55,8 @@ Lead 默认把实现和测试交给同一个 Sidekick，完成后审查结果。
 可独立安装，也能和 [omp-orchestrator](https://github.com/flyfox141/omp-orchestrator) 同时安装。
 
 ## 开发
+
+[OMP 兼容性检查](https://github.com/flyfox141/omp-fusion/actions/workflows/omp-compatibility.yml) 在推送到 `main`、提交拉取请求时以及每天运行，也支持手动触发。升级前请查看运行摘要中的 SDK 版本，确认 `pinned` 和 `latest` 均通过。检查包括类型检查和模拟宿主测试，无需模型凭据，不会自动升级本机 OMP。升级后仍需确认真实模型交接正常。
 
 Node.js 24 · pnpm 11
 

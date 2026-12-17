@@ -1,0 +1,44 @@
+name: OMP compatibility
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: OMP ${{ matrix.channel }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [pinned, latest]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@11.5.0 --ignore-scripts
+      - name: Install locked dependencies
+        if: matrix.channel == 'pinned'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install matching SDKs for the latest stable OMP release
+        if: matrix.channel == 'latest'
+        run: |
+          registry=https://registry.npmjs.org
+          version=$(pnpm --registry="$registry" view @oh-my-pi/pi-coding-agent@latest version)
+          pnpm --registry="$registry" add --save-dev --save-exact --ignore-scripts \
+            "@oh-my-pi/pi-coding-agent@$version" "@oh-my-pi/pi-ai@$version"
+      - name: Record SDK versions
+        run: pnpm list @oh-my-pi/pi-coding-agent @oh-my-pi/pi-ai --depth 0 | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: pnpm typecheck
+      - run: pnpm test
