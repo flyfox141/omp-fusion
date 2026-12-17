@@ -45,7 +45,9 @@ export function registerWake(pi: ExtensionAPI, partner: () => string | undefined
         additionalContext:
           'agent://' +
           id +
-          ' is still working. This wait ended before delivery. Treat intermediate files and failing tests as provisional. Wait for the result before reporting ordinary defects, then check that each still exists. Forward changed requirements or urgent blockers immediately.',
+          ' is still working. This wait ended before delivery. Treat intermediate files and failing tests ' +
+          'as provisional. Wait for the result before reporting ordinary defects, then check that each ' +
+          'still exists. Forward changed requirements or urgent blockers immediately.',
       }
     }
     if (

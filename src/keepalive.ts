@@ -212,7 +212,8 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
             current +
             bi(
               ' 发送当前上下文，每轮最多 11 次。可能计费且不命中缓存，Codex 输出无硬上限。',
-              '. Up to 11 pings per round. Charges may apply even on cache misses. No hard output cap on Codex.',
+              '. Up to 11 pings per round. Charges may apply even on cache misses. ' +
+                'No hard output cap on Codex.',
             ),
         ))
       )

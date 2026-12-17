@@ -38,7 +38,7 @@ function textField(value: unknown, field: string) {
   const raw = Object.getOwnPropertyDescriptor(value, field)?.value
   return typeof raw === 'string' ? raw : ''
 }
-// A Sidekick reports to its Lead only: it may neither spawn agents nor wake any agent other than its parent.
+// A Sidekick may report to its Lead, but cannot dispatch or wake peers.
 function sidekickOverreach(event: { toolName: string; input: unknown }, ctx: ExtensionContext) {
   if (event.toolName === 'task') return true
   if (event.toolName !== 'write') return false
@@ -124,15 +124,22 @@ export default function fusion(pi: ExtensionAPI): void {
   let background: { call: string; index: number } | undefined
   let provisional: { call: string; previous?: Partner; model?: string } | undefined
   const available = (ctx: ExtensionContext) => ctx.models.list().some((m) => identity(m) === selected)
+
+  // Drop in-flight receipts without losing the partner restored from the session journal.
+  function clearDispatch() {
+    resetWake()
+    pending.clear()
+    background = undefined
+    provisional = undefined
+  }
+
   const recovery = registerRecovery(
     pi,
     () => child?.id ?? resumable(),
     () => {
       child = detached = undefined
       actual = undefined
-      provisional = background = undefined
-      pending.clear()
-      resetWake()
+      clearDispatch()
       pi.appendEntry(CHILD, null)
     },
     isPending,
@@ -171,7 +178,8 @@ export default function fusion(pi: ExtensionAPI): void {
     leadCalls = 0
     return {
       additionalContext:
-        'Fusion: check your open todo against the evidence. Mark verified milestones now, before further delegation or final delivery. Leave unresolved work open. No need to wake the Sidekick.',
+        'Fusion: check your open todo against the evidence. Mark verified milestones now, before further ' +
+        'delegation or final delivery. Leave unresolved work open. No need to wake the Sidekick.',
     }
   })
   // One nudge per user request. Keep parallel edits in the same model turn together.
@@ -219,18 +227,18 @@ export default function fusion(pi: ExtensionAPI): void {
       : 'use task with agent fusion-sidekick, name Sidekick'
     return {
       block: true,
-      reason: `Fusion: file unchanged. Please ${route} for implementation and tests. Review the result. For a trivial edit, explicit Lead-only request or unavailable delegation, proceed directly next turn.`,
+      reason:
+        `Fusion: file unchanged. Please ${route} for implementation and tests. Review the result. ` +
+        'For a trivial edit, explicit Lead-only request or unavailable delegation, ' +
+        'proceed directly next turn.',
     }
   })
   function reset(ctx: ExtensionContext) {
     remind = true
     redirected = false
     selectionVersion++
-    resetWake()
+    clearDispatch()
     bar.clear(ctx)
-    pending.clear()
-    background = undefined
-    provisional = undefined
     actual = undefined
   }
   async function updateRoles(ctx: ExtensionContext, pair: Parameters<typeof writeRoles>[0]) {
@@ -353,17 +361,12 @@ export default function fusion(pi: ExtensionAPI): void {
     if (watch !== undefined) ctx.clearTimer(watch)
     watch = undefined
     selectionVersion++
-    resetWake()
-    pending.clear()
-    background = undefined
-    provisional = undefined
+    clearDispatch()
   })
   pi.on('session_start', restore)
   pi.on('session_switch', restore)
   pi.on('session_branch', restore)
   pi.on('session_tree', restore)
-  // Only the Lead dispatches and steers. A Sidekick that spawned or woke peers could fan out work,
-  // wake unrelated sessions or steer itself; its one allowed message is the report to its parent.
   pi.on('before_subagent_spawn', (event, ctx) => {
     if (ctx.agent.kind !== 'main') return ctx.agent.name === AGENT ? sidekickDenied() : undefined
     const reservation = event.parentToolCallId && pending.get(event.parentToolCallId)
@@ -430,6 +433,7 @@ export default function fusion(pi: ExtensionAPI): void {
       return failed(ctx, call, cancelled && background?.call === call)
     }
     const job = details.async
+    // A bare job ID identifies the Sidekick only for a single-item dispatch without progress rows.
     const single =
       final &&
       reservation?.single &&
@@ -487,6 +491,150 @@ export default function fusion(pi: ExtensionAPI): void {
       actual = model
     },
   )
+
+  async function setThinking(ctx: ExtensionContext, action: string) {
+    if (selected !== glm)
+      return ctx.ui.notify(
+        bi(
+          '快速模式仅适用于 Fusion 的 Magpie GLM-5.4 助手',
+          'Fast mode requires an active Magpie GLM-5.4 Sidekick.',
+        ),
+        'warning',
+      )
+    const version = selectionVersion
+    const mode =
+      action === 'thinking'
+        ? await ctx.ui.select(bi('助手思考模式', 'Sidekick thinking'), [
+            {
+              label: 'native',
+              description: bi('使用 OMP 原生思考设置（默认）', 'Use OMP reasoning settings (default)'),
+            },
+            {
+              label: 'fast',
+              description: bi(
+                '请求关闭思考，复杂任务质量可能下降',
+                'Request no reasoning. May reduce quality on complex tasks.',
+              ),
+            },
+          ])
+        : action.slice(9).trim()
+    if (!mode || version !== selectionVersion) return
+    if (mode !== 'fast' && mode !== 'native')
+      return ctx.ui.notify('/fusion thinking [native | fast]', 'warning')
+    nativeThinking()
+    if (mode === 'fast') {
+      fastRoot = sessionRoot(ctx)
+      fastSessions.add(fastRoot)
+    }
+    return ctx.ui.notify(
+      bi('助手思考模式（从下一次请求生效）', 'Sidekick thinking (next request)') + ' · ' + mode,
+      'info',
+    )
+  }
+
+  async function configureDisplay(ctx: ExtensionContext) {
+    const version = ++selectionVersion
+    const pick = (title: string, shown: boolean) =>
+      ctx.ui.select(title + bi('（现在是', ' (currently ') + visibility(shown) + bi('）', ')'), [
+        { label: 'on', description: bi('显示', 'Show') },
+        { label: 'off', description: bi('隐藏', 'Hide') },
+      ])
+    const statusBar = await pick(bi('状态栏一行', 'Status bar'), prefs.statusBar)
+    if (!statusBar || version !== selectionVersion) return
+    const live = await pick(
+      bi('Sidekick 实时步骤（等待时在会话内显示）', 'Live Sidekick steps in the transcript while waiting'),
+      prefs.live,
+    )
+    if (!live || version !== selectionVersion) return
+    prefs = { statusBar: statusBar === 'on', live: live === 'on' }
+    pi.appendEntry(UI, prefs)
+    bar.refresh(ctx)
+    return ctx.ui.notify(
+      bi('状态栏', 'Status bar: ') +
+        visibility(prefs.statusBar) +
+        bi('，实时面板', ', live panel: ') +
+        visibility(prefs.live),
+      'info',
+    )
+  }
+
+  async function configureKeepalive(ctx: ExtensionContext) {
+    const version = ++selectionVersion
+    const choice = await ctx.ui.select(
+      bi('缓存保活设置（', 'Cache keepalive (') + keepalive.mode() + bi('）', ')'),
+      [
+        {
+          label: 'on',
+          description: bi(
+            '命中缓存后按需保活，每 285 秒，可能计费',
+            'After a cache hit, ping every 285 seconds. May incur charges.',
+          ),
+        },
+        {
+          label: 'interval',
+          description: bi('自定义间隔并开启（60–3540 秒）', 'Set interval and enable (60–3540 seconds)'),
+        },
+        { label: 'off', description: bi('关闭保活', 'Disable keepalive') },
+      ],
+    )
+    if (!choice || version !== selectionVersion) return
+    const interval =
+      choice === 'interval'
+        ? await ctx.ui.input(bi('保活间隔（秒）', 'Keepalive interval (seconds)'), '285')
+        : undefined
+    if (version !== selectionVersion || (choice === 'interval' && !interval?.trim())) return
+    return keepalive.handler(interval ? 'on ' + interval.trim() : choice, ctx)
+  }
+
+  async function selectModels(ctx: ExtensionContext, action: string) {
+    const models = ctx.models.list().filter((m) => !isVirtual(m))
+    const choices = models
+      .map((m) => ({ label: identity(m), description: m.name }))
+      .sort((a, b) => a.label.localeCompare(b.label))
+    if (!choices.length) return ctx.ui.notify(bi('没有可选模型', 'No models available.'), 'warning')
+    const version = ++selectionVersion
+    const lead =
+      action === 'setup'
+        ? await ctx.ui.select(bi('选择 Lead 模型', 'Select the Lead model'), choices)
+        : undefined
+    if (version !== selectionVersion || (!lead && action === 'setup')) return
+    const choice = await ctx.ui.select(bi('选择 Sidekick 模型', 'Select the Sidekick model'), choices)
+    if (version !== selectionVersion || !choice) return
+    if ((child && choice !== child.sidekick) || writerBusy(ctx))
+      return ctx.ui.notify(
+        bi(
+          '已派发，请在新会话切换 Sidekick',
+          'A worker has been dispatched. Switch Sidekick in a new session.',
+        ),
+        'warning',
+      )
+    const current = ctx.models.current()
+    const leadId = lead ?? specs?.lead ?? (current && !isVirtual(current) ? identity(current) : undefined)
+    if (!leadId) return ctx.ui.notify('/fusion setup', 'warning')
+    if (!load()) return ctx.ui.notify('Invalid fusion.json', 'error')
+    const worker = resolveRole(ctx, specs?.sidekick)
+    const nextWorker = worker?.id === choice ? worker.selector : choice
+    const primary = resolveRole(ctx, specs?.lead)
+    const nextLead = primary?.id === leadId ? primary.selector : leadId
+    if (
+      !(await updateRoles(
+        ctx,
+        action === 'sidekick' && specs?.lead
+          ? { sidekick: nextWorker }
+          : { lead: nextLead, sidekick: nextWorker },
+      ))
+    )
+      return
+    ctx.ui.notify(
+      [
+        specs?.lead,
+        specs?.sidekick,
+        active ? 'Fusion on' : bi('用 /model 选择 fusion/auto', 'Select fusion/auto in /model'),
+      ].join(' · '),
+      'info',
+    )
+  }
+
   pi.registerCommand('fusion', {
     description: bi(
       'Fusion：Lead 规划审查，Sidekick 写代码。模型、状态与设置',
@@ -534,45 +682,7 @@ export default function fusion(pi: ExtensionAPI): void {
         recovery.configure(mode === 'on')
         return ctx.ui.notify(bi('当前分支乱码恢复', 'Branch recovery') + ' · ' + mode, 'info')
       }
-      if (action === 'thinking' || action.startsWith('thinking ')) {
-        if (selected !== glm)
-          return ctx.ui.notify(
-            bi(
-              '快速模式仅适用于 Fusion 的 Magpie GLM-5.4 助手',
-              'Fast mode requires an active Magpie GLM-5.4 Sidekick.',
-            ),
-            'warning',
-          )
-        const version = selectionVersion
-        const mode =
-          action === 'thinking'
-            ? await ctx.ui.select(bi('助手思考模式', 'Sidekick thinking'), [
-                {
-                  label: 'native',
-                  description: bi('使用 OMP 原生思考设置（默认）', 'Use OMP reasoning settings (default)'),
-                },
-                {
-                  label: 'fast',
-                  description: bi(
-                    '请求关闭思考，复杂任务质量可能下降',
-                    'Request no reasoning. May reduce quality on complex tasks.',
-                  ),
-                },
-              ])
-            : action.slice(9).trim()
-        if (!mode || version !== selectionVersion) return
-        if (mode !== 'fast' && mode !== 'native')
-          return ctx.ui.notify('/fusion thinking [native | fast]', 'warning')
-        nativeThinking()
-        if (mode === 'fast') {
-          fastRoot = sessionRoot(ctx)
-          fastSessions.add(fastRoot)
-        }
-        return ctx.ui.notify(
-          bi('助手思考模式（从下一次请求生效）', 'Sidekick thinking (next request)') + ' · ' + mode,
-          'info',
-        )
-      }
+      if (action === 'thinking' || action.startsWith('thinking ')) return setThinking(ctx, action)
       if (action === 'forget') {
         if (!(await updateRoles(ctx, { lead: undefined, sidekick: undefined }))) return
         ctx.ui.notify(
@@ -600,63 +710,11 @@ export default function fusion(pi: ExtensionAPI): void {
         return
       }
       if (action === 'usage') return ctx.ui.notify(await usageReport(ctx, CHILD), 'info')
-      if (action === 'ui') {
-        const version = ++selectionVersion
-        const pick = (title: string, shown: boolean) =>
-          ctx.ui.select(title + bi('（现在是', ' (currently ') + visibility(shown) + bi('）', ')'), [
-            { label: 'on', description: bi('显示', 'Show') },
-            { label: 'off', description: bi('隐藏', 'Hide') },
-          ])
-        const statusBar = await pick(bi('状态栏一行', 'Status bar'), prefs.statusBar)
-        if (!statusBar || version !== selectionVersion) return
-        const live = await pick(
-          bi(
-            'Sidekick 实时步骤（等待时在会话内显示）',
-            'Live Sidekick steps in the transcript while waiting',
-          ),
-          prefs.live,
-        )
-        if (!live || version !== selectionVersion) return
-        prefs = { statusBar: statusBar === 'on', live: live === 'on' }
-        pi.appendEntry(UI, prefs)
-        bar.refresh(ctx)
-        return ctx.ui.notify(
-          bi('状态栏', 'Status bar: ') +
-            visibility(prefs.statusBar) +
-            bi('，实时面板', ', live panel: ') +
-            visibility(prefs.live),
-          'info',
-        )
-      }
-      if (action === 'keepalive') {
-        const version = ++selectionVersion
-        const choice = await ctx.ui.select(
-          bi('缓存保活设置（', 'Cache keepalive (') + keepalive.mode() + bi('）', ')'),
-          [
-            {
-              label: 'on',
-              description: bi(
-                '命中缓存后按需保活，每 285 秒，可能计费',
-                'After a cache hit, ping every 285 seconds. May incur charges.',
-              ),
-            },
-            {
-              label: 'interval',
-              description: bi('自定义间隔并开启（60–3540 秒）', 'Set interval and enable (60–3540 seconds)'),
-            },
-            { label: 'off', description: bi('关闭保活', 'Disable keepalive') },
-          ],
-        )
-        if (!choice || version !== selectionVersion) return
-        const interval =
-          choice === 'interval'
-            ? await ctx.ui.input(bi('保活间隔（秒）', 'Keepalive interval (seconds)'), '285')
-            : undefined
-        if (version !== selectionVersion || (choice === 'interval' && !interval?.trim())) return
-        return keepalive.handler(interval ? 'on ' + interval.trim() : choice, ctx)
-      }
+      if (action === 'ui') return configureDisplay(ctx)
+      if (action === 'keepalive') return configureKeepalive(ctx)
       if (!action || action === 'status') {
         const current = ctx.models.current()
+        const previous = resumable()
         return ctx.ui.notify(
           [
             'Fusion ' + (selected ? 'on' : 'off') + ' · ' + (current ? identity(current) : '—'),
@@ -667,8 +725,7 @@ export default function fusion(pi: ExtensionAPI): void {
               ? [bi('助手思考 ', 'Sidekick thinking ') + (fastRoot ? 'fast' : 'native')]
               : []),
             bi('实际 ', 'Actual ') + (actual ?? bi('未知', 'unknown')),
-            'ID ' +
-              (child?.id ?? (resumable() ? bi('— · 可恢复 ID ', '— · Recoverable ID ') + resumable() : '—')),
+            'ID ' + (child?.id ?? (previous ? bi('— · 可恢复 ID ', '— · Recoverable ID ') + previous : '—')),
             keepalive(),
             bi('会话费用 /fusion usage', 'Session costs: /fusion usage'),
             bi(
@@ -693,54 +750,8 @@ export default function fusion(pi: ExtensionAPI): void {
           )
         sync(ctx)
         return ctx.ui.notify(bi('Fusion 已关闭', 'Fusion off'), 'info')
-      } else {
-        const models = ctx.models.list().filter((m) => !isVirtual(m))
-        const choices = models
-          .map((m) => ({ label: identity(m), description: m.name }))
-          .sort((a, b) => a.label.localeCompare(b.label))
-        if (!choices.length) return ctx.ui.notify(bi('没有可选模型', 'No models available.'), 'warning')
-        const version = ++selectionVersion
-        const lead =
-          action === 'setup'
-            ? await ctx.ui.select(bi('选择 Lead 模型', 'Select the Lead model'), choices)
-            : undefined
-        if (version !== selectionVersion || (!lead && action === 'setup')) return
-        const choice = await ctx.ui.select(bi('选择 Sidekick 模型', 'Select the Sidekick model'), choices)
-        if (version !== selectionVersion || !choice) return
-        if ((child && choice !== child.sidekick) || writerBusy(ctx))
-          return ctx.ui.notify(
-            bi(
-              '已派发，请在新会话切换 Sidekick',
-              'A worker has been dispatched. Switch Sidekick in a new session.',
-            ),
-            'warning',
-          )
-        const current = ctx.models.current()
-        const leadId = lead ?? specs?.lead ?? (current && !isVirtual(current) ? identity(current) : undefined)
-        if (!leadId) return ctx.ui.notify('/fusion setup', 'warning')
-        if (!load()) return ctx.ui.notify('Invalid fusion.json', 'error')
-        const worker = resolveRole(ctx, specs?.sidekick)
-        const nextWorker = worker?.id === choice ? worker.selector : choice
-        const primary = resolveRole(ctx, specs?.lead)
-        const nextLead = primary?.id === leadId ? primary.selector : leadId
-        if (
-          !(await updateRoles(
-            ctx,
-            action === 'sidekick' && specs?.lead
-              ? { sidekick: nextWorker }
-              : { lead: nextLead, sidekick: nextWorker },
-          ))
-        )
-          return
-        ctx.ui.notify(
-          [
-            specs?.lead,
-            specs?.sidekick,
-            active ? 'Fusion on' : bi('用 /model 选择 fusion/auto', 'Select fusion/auto in /model'),
-          ].join(' · '),
-          'info',
-        )
       }
+      return selectModels(ctx, action)
     },
   })
 }

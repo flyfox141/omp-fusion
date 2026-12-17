@@ -86,10 +86,13 @@ export function registerRecovery(
         return (
           '[Fusion recovery] Unreadable final reply from ' +
           id +
-          ' quarantined. Do not resume it or trust completion. Confirm the writer stopped, inspect the shared files and verify completed work. Never replay completed actions. ' +
+          ' quarantined. Do not resume it or trust completion. Confirm the writer stopped, inspect the ' +
+          'shared files and verify completed work. Never replay completed actions. ' +
           (exhausted
             ? 'Retry exhausted. Do not spawn again. Please take over remaining work or report the blocker.'
-            : 'If work remains, use native task once with agent fusion-sidekick and a fresh name SidekickRecovery. Give it only the original requirements and remaining work. Otherwise finish directly.')
+            : 'If work remains, use native task once with agent fusion-sidekick and a fresh name ' +
+              'SidekickRecovery. Give it only the original requirements and remaining work. ' +
+              'Otherwise finish directly.')
         )
       },
     }
@@ -145,7 +148,8 @@ export function registerRecovery(
       return {
         block: true,
         reason:
-          'Retired Sidekick. Do not wake this context. Check current files and use the active partner or a fresh task if needed.',
+          'Retired Sidekick. Do not wake this context. Check current files and use the active partner or a ' +
+          'fresh task if needed.',
       }
   })
   pi.on('message_start', ({ message }, ctx) => {

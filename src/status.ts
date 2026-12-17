@@ -158,7 +158,9 @@ export function registerStatus(
     progress.calls = 0
     progress.reminded = true
     return {
-      additionalContext: `Fusion: sidekick_todo still shows ${progress.summary}. Update it if a step is complete. Otherwise keep working. Before delivery, reconcile verified steps and report any unfinished work.`,
+      additionalContext:
+        `Fusion: sidekick_todo still shows ${progress.summary}. Update it if a step is complete. ` +
+        'Otherwise keep working. Before delivery, reconcile verified steps and report any unfinished work.',
     }
   })
   const z = pi.zod
@@ -169,7 +171,8 @@ export function registerStatus(
     loadMode: 'essential',
     approval: 'read',
     description:
-      'Report your ordered steps (1–5 short items) and number of completed steps. Send the full list on each change. The next item is current.',
+      'Report your ordered steps (1–5 short items) and number of completed steps. ' +
+      'Send the full list on each change. The next item is current.',
     parameters: z.object({ items: z.array(z.string()), done: z.number() }),
     async execute(_id, { items, done }: { items: string[]; done: number }, _signal, _update, ctx) {
       if (ctx.agent.kind !== 'sub' || ctx.agent.name !== 'fusion-sidekick') throw new Error('Sidekick only')
