@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 export let profile: string
 export const roles: Record<string, string> = {}
-// The provider module wraps the Lead stream; tests never route a real request through it.
+// Provider tests supply local streams so no model requests leave the test process.
 vi.mock('@oh-my-pi/pi-ai', () => ({
   createAssistantMessageEventStream: vi.fn(),
   streamSimple: vi.fn(),

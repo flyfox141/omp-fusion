@@ -157,10 +157,6 @@ export default function fusion(pi: ExtensionAPI): void {
     )
     if (snapshot.op !== 'view') leadCalls = 0
   }
-  pi.on('session_clear', () => {
-    openTodos = false
-    leadCalls = 0
-  })
   pi.on('tool_result', (event, ctx) => {
     if (ctx.agent.kind !== 'main' || event.isError) return
     const { toolName, details } = event
@@ -319,12 +315,19 @@ export default function fusion(pi: ExtensionAPI): void {
         return restoreSidekick(ctx)
       return
     }
+    lastRequestFusion = false
     prefs = defaults
     recovery.restore()
     child = detached = undefined
     openTodos = false
     leadCalls = 0
-    for (const entry of ctx.sessionManager.getBranch()) {
+    // /clear keeps display preferences but starts a new conversation in the same journal.
+    const branch = ctx.sessionManager.getBranch()
+    const boundary = branch.findLastIndex((entry) => entry.type === 'reset_boundary')
+    for (let index = 0; index < branch.length; index++) {
+      const entry = branch[index]
+      if (entry.type === 'custom' && entry.customType === UI) prefs = entry.data as typeof defaults
+      if (index <= boundary) continue
       if (
         entry.type === 'message' &&
         entry.message.role === 'toolResult' &&
@@ -333,7 +336,6 @@ export default function fusion(pi: ExtensionAPI): void {
       )
         observeTodo(entry.message.details)
       if (entry.type !== 'custom') continue
-      if (entry.customType === UI) prefs = entry.data as typeof defaults
       if (entry.customType === 'omp-fusion-lite.recovery') recovery.restore(entry.data)
       if (entry.customType === CHILD) {
         const record = entry.data as Partner | { failed: true } | null
@@ -367,6 +369,8 @@ export default function fusion(pi: ExtensionAPI): void {
   pi.on('session_switch', restore)
   pi.on('session_branch', restore)
   pi.on('session_tree', restore)
+  // OMP records the reset boundary before emitting, so the same replay applies.
+  pi.on('session_clear', restore)
   pi.on('before_subagent_spawn', (event, ctx) => {
     if (ctx.agent.kind !== 'main') return ctx.agent.name === AGENT ? sidekickDenied() : undefined
     const reservation = event.parentToolCallId && pending.get(event.parentToolCallId)
@@ -473,6 +477,25 @@ export default function fusion(pi: ExtensionAPI): void {
     if (event.isError && pending.has(event.toolCallId)) failed(ctx, event.toolCallId)
     else if (!event.isError) observe(ctx, event.toolCallId, event.result, true)
     pending.delete(event.toolCallId)
+  })
+  // A resumed Goal can go directly to context without a fresh user prompt.
+  let lastRequestFusion = false
+  pi.on('context', (event, ctx) => {
+    if (ctx.agent.kind !== 'main') return
+    const model = ctx.models.current()
+    const previous = lastRequestFusion
+    lastRequestFusion = isFusion(model)
+    if (!previous || !model || isVirtual(model)) return
+    event.messages.push({
+      role: 'developer',
+      content:
+        'Fusion mode has ended. Continue the task directly with the available tools. ' +
+        'Ignore previous Lead delegation rules. Do not call sidekick_todo or wake the former Sidekick.',
+      attribution: 'agent',
+      synthetic: true,
+      timestamp: Date.now(),
+    })
+    return { messages: event.messages }
   })
   pi.on('before_agent_start', (event, ctx) => {
     sync(ctx)

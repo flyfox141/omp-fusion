@@ -173,6 +173,32 @@ function setup() {
   return { ...h, command, spawn, prompt, end, projectWrite }
 }
 
+it('keeps the task report but retires Sidekick instructions once on ordinary Goal resume', async () => {
+  const h = setup()
+  await h.enter()
+  const report = { role: 'toolResult', toolName: 'task', content: [] }
+  const messages = [report]
+  h.emit('context', { messages })
+  await h.setModel(h.model)
+  h.emit('before_agent_start', { reason: 'revive', systemPrompt: [] })
+  const resumed = h.emit('context', { messages })
+  expect(resumed.messages).toEqual([report, expect.objectContaining({ role: 'developer', synthetic: true })])
+  expect(resumed.messages[1].content).toContain('sidekick_todo')
+  expect(h.emit('context', { messages: [report] })).toBeUndefined()
+})
+
+it.each(['session_clear', 'session_switch', 'orchestrator'])('drops exit guidance on %s', async (event) => {
+  const h = setup()
+  await h.enter()
+  h.emit('context', { messages: [] })
+  if (event === 'orchestrator') {
+    await h.setModel({ provider: 'orchestrator', id: 'auto' })
+    expect(h.emit('context', { messages: [] })).toBeUndefined()
+  } else await h.emit(event)
+  await h.setModel(h.model)
+  expect(h.emit('context', { messages: [] })).toBeUndefined()
+})
+
 it('checks open Lead todos on delivery without counting waits, errors, dispatch or steering', async () => {
   const h = setup()
   await h.command()
@@ -513,4 +539,49 @@ it.each(['off', 'session_tree'])('discards late results after %s', async (action
   else h.emit(action)
   h.end({ results: [{ index: 0, id: 'Late', agent: 'fusion-sidekick' }] })
   expect(JSON.stringify(h.entries)).not.toContain('Late')
+})
+
+it.each(['session_clear', 'reset boundary on restore'])(
+  'drops the cleared partner, late receipts and recovery budget on %s',
+  async (kind) => {
+    const h = setup()
+    await h.command()
+    h.spawn()
+    h.end({ async: { jobId: 'Partner42' } })
+    h.ctx.ui.select.mockResolvedValueOnce('off').mockResolvedValueOnce('on')
+    await h.command('ui')
+    h.entries.push({ type: 'reset_boundary' })
+    await h.emit(kind === 'session_clear' ? 'session_clear' : 'session_start')
+    expect(h.prompt().join(' ')).not.toContain('agent://Partner42')
+    expect(h.ctx.ui.setStatus.mock.calls.at(-1)?.[1]).toBeUndefined()
+    await h.cmd('fusion', 'status')
+    expect(h.ctx.ui.notify.mock.calls.at(-1)?.[0]).toContain('ID —')
+    // A receipt for the cleared dispatch must not resurrect the partner.
+    h.emit('tool_execution_update', {
+      toolName: 'task',
+      toolCallId: 'c',
+      partialResult: { details: { progress: [{ index: 0, agent: 'fusion-sidekick', id: 'Late' }] } },
+    })
+    expect(h.prompt().join(' ')).not.toContain('agent://Late')
+    expect(h.spawn().model).toEqual(['magpie/worker'])
+  },
+)
+it('forgets a retired Sidekick when its context is cleared', async () => {
+  const h = setup()
+  await h.command()
+  h.spawn()
+  h.end({ async: { jobId: 'Old' } })
+  h.entries.push({
+    type: 'custom',
+    customType: 'omp-fusion-lite.recovery',
+    data: { enabled: true, retired: ['Old'], phase: 'halted' },
+  })
+  await h.emit('session_start')
+  const send = () => h.emit('tool_call', { toolName: 'write', input: { path: 'agent://Old' } })
+  expect(send().block).toBe(true)
+  expect(h.spawn().block).toBe(true)
+  h.entries.push({ type: 'reset_boundary' })
+  await h.emit('session_start')
+  expect(send()).toBeUndefined()
+  expect(h.spawn().model).toEqual(['magpie/worker'])
 })

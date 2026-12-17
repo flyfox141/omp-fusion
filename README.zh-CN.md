@@ -52,6 +52,8 @@ Lead 默认把实现和测试交给同一个 Sidekick，完成后审查结果。
 
 用 `/fusion ui` 调整显示， `/fusion usage` 查看费用， `/fusion language zh` 切换到中文。用 `/fusion off` 返回 Lead 模型。
 
+在同一会话中切换到普通模型后，首个请求会提醒模型直接继续任务，不再唤醒原 Sidekick。历史交付记录依然保留。
+
 可独立安装，也能和 [omp-orchestrator](https://github.com/flyfox141/omp-orchestrator) 同时安装。
 
 ## 开发

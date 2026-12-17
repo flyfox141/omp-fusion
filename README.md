@@ -52,6 +52,8 @@ Unset roles fall back from `lead` to `task` and from `sidekick` to `smol`. Use `
 
 Use `/fusion ui` for display options, `/fusion usage` for session costs and `/fusion language zh` for Chinese. Run `/fusion off` to return to the Lead model.
 
+When you switch to a regular model in the same session, the first request reminds it to continue directly without waking the former Sidekick. Prior reports stay in the conversation.
+
 Works independently or alongside [omp-orchestrator](https://github.com/flyfox141/omp-orchestrator).
 
 ## Development
