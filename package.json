@@ -1,6 +1,6 @@
 {
   "name": "omp-fusion",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Pair a Lead and a reusable Sidekick in OMP for parallel implementation and review.",
   "repository": "github:flyfox141/omp-fusion",
   "keywords": [
