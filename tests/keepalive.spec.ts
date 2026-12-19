@@ -224,6 +224,61 @@ it('stops gradual erosion against the largest prefix and resets on a new reply',
   expect(h.ping).toHaveBeenCalledTimes(5)
 })
 
+it('uses the reported hour tier from dispatch and yields to native warming', async () => {
+  const h = setup()
+  await h.on()
+  h.emit('message_end', { message: { role: 'assistant', timestamp: Date.now() - 10000,
+    usage: { cacheRead: 50, cacheWrite: 50, cttl: { ephemeral1h: 50 } } } })
+  h.start()
+  await tick(3529)
+  expect(h.ping).not.toHaveBeenCalled()
+  await tick(1)
+  expect(h.ping).toHaveBeenCalledTimes(1)
+  h.emit('cache_warming_decision', { action: 'warm', method: 'replay' })
+  await tick(3600)
+  expect(h.ping).toHaveBeenCalledTimes(1)
+  expect(h.status()).toContain('native')
+})
+
+it('does not pay for expired or uneconomical prefixes', async () => {
+  const h = setup()
+  await h.on()
+  h.start()
+  const usage = { cacheRead: 80, cacheWrite: 20, cttl: { ephemeral5m: 20 } }
+  h.emit('message_end', { message: { role: 'assistant', timestamp: Date.now() - 301000, usage } })
+  await tick(310)
+  expect(h.ping).not.toHaveBeenCalled()
+  h.emit('message_end', { message: { role: 'assistant', timestamp: Date.now(),
+    usage: { ...usage, cost: { cacheRead: 0.08, cacheWrite: 0.03 } } } })
+  await tick(300)
+  expect(h.ping).not.toHaveBeenCalled()
+})
+
+it('honors an explicit interval and caps cumulative refresh spending', async () => {
+  const h = setup()
+  await h.on('on 60')
+  h.emit('message_end', { message: { role: 'assistant', timestamp: Date.now(), usage: {
+    cacheRead: 50, cacheWrite: 50, cttl: { ephemeral1h: 50 }, cost: { cacheRead: 0.001, cacheWrite: 0.010 },
+  } } })
+  h.start()
+  await tick(60)
+  expect(h.ping).toHaveBeenCalledTimes(1)
+  await tick(120)
+  expect(h.ping).toHaveBeenCalledTimes(1)
+  expect(h.status()).toContain('savings exhausted')
+})
+
+it('never shortens an explicit interval to beat a short tier', async () => {
+  const h = setup()
+  await h.on('on 600')
+  h.emit('message_end', { message: { role: 'assistant', timestamp: Date.now(), usage: {
+    cacheRead: 10, cacheWrite: 20, cttl: { ephemeral1h: 10, ephemeral5m: 10 },
+  } } })
+  h.start()
+  await tick(650)
+  expect(h.ping).not.toHaveBeenCalled()
+})
+
 it('accounts once, waits 285s and caps each round', async () => {
   const h = setup()
   await h.on()

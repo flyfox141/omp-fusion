@@ -1,4 +1,5 @@
 import { bi } from './preferences.js'
+import { lifetime } from './cache.js'
 import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent'
 
 export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | undefined) {
@@ -24,7 +25,7 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
   const status = () =>
     [
       enabled ?? bi('保活关闭', 'Keepalive off'),
-      seconds + 's',
+      (key ? interval : seconds) + 's',
       attempts + bi(' 次', ' requests'),
       bi('缓存读取 ', 'Cache read ') + cached,
       priced ? '$' + usd.toFixed(4) : bi('费用未知', 'cost unknown'),
@@ -38,6 +39,8 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
   let timer: ReturnType<ExtensionContext['setTimeout']> | undefined
   let active: AbortController | undefined
   let prefixTokens = 0
+  let customInterval = false, interval = seconds, expiresAt = 0, ttl = 0
+  let savings = 0, spent = 0, nextCost = 0
   let key = '',
     due = 0,
     count = 0
@@ -59,6 +62,10 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
       enabled = undefined
       stop(ctx, () => bi('模型切换', 'model changed'))
     }
+    if (key && expiresAt && Date.now() >= expiresAt)
+      stop(ctx, () => bi('缓存预计已过期', 'cache estimated expired'))
+    if (key && spent + nextCost >= savings)
+      stop(ctx, () => bi('预计保活费用已达节省上限', 'estimated savings exhausted'))
     return !!enabled && !!key && waiting(ctx)
   }
   async function ping(ctx: ExtensionContext) {
@@ -83,6 +90,8 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
     count++
     attempts++
     let billed = false
+    let charge = 0
+    const sentAt = Date.now()
     const session = generation
     try {
       const result = await ctx.runEphemeralTurn!({
@@ -94,8 +103,10 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
           if (billed) attempts++
           billed = true
           cached += usage?.cacheRead ?? 0
-          if (typeof usage?.cost?.total === 'number') usd += usage.cost.total
-          else priced = false
+          if (typeof usage?.cost?.total === 'number') {
+            usd += usage.cost.total
+            charge += usage.cost.total
+          } else priced = false
         },
       })
       if (active !== controller) return
@@ -108,7 +119,11 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
       prefixTokens = Math.max(prefixTokens, usage.cacheRead + (usage.cacheWrite ?? 0))
       if (count >= 11) return stop(ctx, () => bi('达到上限', 'limit reached'))
       active = undefined
-      due = Date.now() + seconds * 1000
+      spent += charge
+      nextCost = Math.max(nextCost, charge)
+      ttl = lifetime(usage.cttl) ?? ttl
+      planNext(ctx, sentAt)
+      if (!key) return
       reason = () => bi('保活已命中', 'keepalive hit')
       schedule(ctx)
     } catch {
@@ -118,12 +133,27 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
       if (!controller.signal.aborted) cleanup()
     }
   }
+  function planNext(ctx: ExtensionContext, sentAt: number) {
+    interval = !customInterval && ttl === 3600 ? 3540 : seconds
+    expiresAt = ttl ? sentAt + ttl * 1000 : 0
+    due = sentAt + interval * 1000
+    if (expiresAt && due >= expiresAt)
+      stop(ctx, () => bi('保活间隔超过缓存有效期', 'interval reaches cache expiry'))
+  }
+  // Leave the host's decision untouched. Cancel only our own round.
+  pi.on('cache_warming_decision', (event, ctx) => {
+    if (key && (event.action === 'warm' || event.action === 'compact'))
+      stop(ctx, () => bi('由 OMP 原生机制处理', 'native OMP cache decision'))
+  })
   function schedule(ctx: ExtensionContext) {
     if (!eligible(ctx) || timer !== undefined || active) return
     timer = ctx.setTimeout(
       () => {
         timer = undefined
-        if (!eligible(ctx)) return stop(ctx, () => bi('等待结束', 'wait ended'))
+        if (!eligible(ctx)) {
+          if (key) stop(ctx, () => bi('等待结束', 'wait ended'))
+          return
+        }
         void ping(ctx)
       },
       Math.max(0, due - Date.now()),
@@ -134,10 +164,20 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
     stop(ctx, () => bi('未命中缓存', 'cache miss'))
     if (message.stopReason === 'error' || message.stopReason === 'aborted' || !(message.usage?.cacheRead > 0))
       return
-    prefixTokens = message.usage.cacheRead + (message.usage.cacheWrite ?? 0)
+    const { cacheRead, cacheWrite, input, cost, cttl } = message.usage
+    prefixTokens = cacheRead + (cacheWrite ?? 0)
+    // Use observed unit prices only when both buckets have a price. Unknown prices retain the request cap.
+    const readRate = cost?.cacheRead / cacheRead
+    const missRate = cacheWrite ? cost?.cacheWrite / cacheWrite : cost?.input / input
+    const known = Number.isFinite(missRate) && missRate > 0 && Number.isFinite(readRate)
+    savings = known ? (missRate - readRate) * prefixTokens : Infinity
+    nextCost = known ? readRate * prefixTokens : 0
+    spent = 0
     key = crypto.randomUUID()
     count = 0
-    due = Date.now() + seconds * 1000
+    ttl = lifetime(cttl) ?? 0
+    planNext(ctx, ttl && message.timestamp ? message.timestamp : Date.now())
+    if (!key) return
     reason = () => bi('已命中缓存', 'cache hit')
     schedule(ctx)
   })
@@ -180,6 +220,7 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
     attempts = cached = usd = 0
     priced = true
     seconds = 285
+    customInterval = false
   }
   pi.on('session_shutdown', reset)
   pi.on('session_switch', reset)
@@ -213,9 +254,8 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
       if (
         !(await ctx.ui.confirm(
           bi('启用保活？', 'Enable keepalive?'),
-          bi('每 ', 'Every ') +
-            value +
-            bi(' 秒向 ', ' seconds, send the current context to ') +
+            (match[1] ? bi('每 ', 'Every ') + value + bi(' 秒向 ', ' seconds, send the current context to ')
+              : bi('每 285 秒（1 小时缓存为 3540 秒）向 ', 'Every 285s (3540s for the 1h tier), send the current context to ')) +
             current +
             bi(
               ' 发送当前上下文，每轮最多 11 次。可能计费且不命中缓存，Codex 输出无硬上限。',
@@ -229,6 +269,7 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
       cancel(ctx, () => bi('重新设置', 'reconfigured'))
       enabled = current
       seconds = value
+      customInterval = !!match[1]
       reason = () => bi('等待缓存命中', 'waiting for cache hit')
     }
     ctx.ui.notify((enabled ? '' : (current ?? bi('无模型', 'no model')) + ' · ') + status(), 'info')

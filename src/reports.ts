@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 import { bi } from './preferences.js'
+import { CacheObservation } from './cache.js'
 const brief = (s: unknown) =>
   typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, 160) : ''
 export async function report(ctx: ExtensionContext, action: string, childType: string, keepalive: string) {
@@ -13,6 +14,10 @@ export async function report(ctx: ExtensionContext, action: string, childType: s
     write = 0
   const ids = new Map<string, string>()
   for (const entry of ctx.sessionManager.getBranch()) {
+    if (kind === 'cache' && entry.type === 'reset_boundary') {
+      ids.clear()
+      read = write = 0
+    }
     if (entry.type === 'message' && entry.message.role === 'assistant') {
       read += entry.message.usage?.cacheRead ?? 0
       write += entry.message.usage?.cacheWrite ?? 0
@@ -22,20 +27,16 @@ export async function report(ctx: ExtensionContext, action: string, childType: s
       if (data?.id && /^[a-zA-Z0-9_-]+$/.test(data.id)) ids.set(data.id, data.sidekick)
     }
   }
-  if (kind === 'cache')
-    return (
-      bi('主会话缓存读取 ', 'Main session cache read ') +
-      read +
-      bi(' · 写入 ', ' · written ') +
-      write +
-      ' tokens\n' +
-      keepalive
-    )
-  if (!ids.size) return bi('当前分支尚无 Sidekick 记录', 'No Sidekick recorded on this branch.')
+  if (!ids.size && kind !== 'cache') return bi('当前分支尚无 Sidekick 记录', 'No Sidekick recorded on this branch.')
   const dir = ctx.sessionManager.getArtifactsDir(),
     lines: string[] = [],
     log: { time: number; line: string }[] = []
+  if (kind === 'cache') lines.push(
+    bi('主会话缓存读取 ', 'Main session cache read ') + read + bi(' · 写入 ', ' · written ') + write + ' tokens',
+    keepalive,
+  )
   for (const [id, model] of ids) {
+    const cache = kind === 'cache' ? new CacheObservation() : undefined
     let reply = '',
       missing = !dir
     const calls = new Map<string, { start: number; summary: string }>()
@@ -45,6 +46,10 @@ export async function report(ctx: ExtensionContext, action: string, childType: s
         for await (const raw of createInterface({ input, crlfDelay: Infinity })) {
           if (!raw) continue
           const entry = JSON.parse(raw)
+          if (cache) {
+            cache.observe(entry)
+            continue
+          }
           if (entry.type !== 'message') continue
           const m = entry.message
           if (m.role === 'assistant' && Array.isArray(m.content))
@@ -83,6 +88,8 @@ export async function report(ctx: ExtensionContext, action: string, childType: s
         input.destroy()
       }
     }
+    const summary = cache?.line('Sidekick')
+    if (summary) lines.push(summary + ' · ' + id)
     if (kind === 'history') lines.push([id, model, 'history://' + id, reply].filter(Boolean).join(' · '))
     if (missing) lines.push(id + bi(' · 记录不可用', ' · journal unavailable'))
   }

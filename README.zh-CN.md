@@ -52,6 +52,10 @@ Lead 默认把实现和测试交给同一个 Sidekick，完成后审查结果。
 
 用 `/fusion ui` 调整显示， `/fusion usage` 查看费用， `/fusion language zh` 切换到中文。用 `/fusion off` 返回 Lead 模型。
 
+`/fusion status` 显示当前分支所选 Lead 上次的缓存用量，`/fusion cache` 和 `/fusion usage` 还会读取 Sidekick 日志。剩余时间根据请求时间和返回的缓存档位估算。查看统计不会发送模型请求。
+
+`/keepalive on` 默认间隔为 285 秒，明确返回一小时档位时为 3540 秒。手动指定的间隔优先。缓存预计过期、OMP 决定原生保活或压缩时，Fusion 停止本轮刷新。有价格记录时，预计累计费用达到下次命中可节省的费用也会停止。
+
 在同一会话中切换到普通模型后，首个请求会提醒模型直接继续任务，不再唤醒原 Sidekick。历史交付记录依然保留。
 
 可独立安装，也能和 [omp-orchestrator](https://github.com/flyfox141/omp-orchestrator) 同时安装。

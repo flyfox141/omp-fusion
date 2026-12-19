@@ -7,7 +7,7 @@ import { completions, help, visibility } from './menu.js'
 import { leadGuidance } from './guidance.js'
 import { registerStatus } from './status.js'
 import { registerWake, sessionRoot } from './wake.js'
-import { usageReport } from './usage.js'
+import { leadCache, usageReport } from './usage.js'
 import { isFusion, isVirtual, registerFusion } from './provider.js'
 import { report } from './reports.js'
 import { registerRecovery } from './recovery.js'
@@ -684,8 +684,12 @@ export default function fusion(pi: ExtensionAPI): void {
       if (ctx.agent.kind !== 'main') return
       const action = args.trim()
       sync(ctx)
-      if (/^(cache|history|log)(?:\s|$)/.test(action))
-        return ctx.ui.notify(await report(ctx, action, CHILD, keepalive()), 'info')
+      const cache = /^(cache|usage|status)(?:\s|$)/.test(action) ? leadCache(ctx, lead && identity(lead)) : ''
+      const suffix = cache ? '\n' + cache : ''
+      if (/^(cache|history|log)(?:\s|$)/.test(action)) {
+        const text = await report(ctx, action, CHILD, keepalive())
+        return ctx.ui.notify(text + suffix, 'info')
+      }
       if (action === 'restart' || action === 'recovery' || action.startsWith('recovery ')) {
         if (!selected) return ctx.ui.notify('/model fusion/auto', 'warning')
         if (action === 'restart') {
@@ -739,7 +743,7 @@ export default function fusion(pi: ExtensionAPI): void {
         }
         return
       }
-      if (action === 'usage') return ctx.ui.notify(await usageReport(ctx, CHILD), 'info')
+      if (action === 'usage') return ctx.ui.notify((await usageReport(ctx, CHILD)) + suffix, 'info')
       if (action === 'ui') return configureDisplay(ctx)
       if (action === 'keepalive') return configureKeepalive(ctx)
       if (!action || action === 'status') {
@@ -762,7 +766,7 @@ export default function fusion(pi: ExtensionAPI): void {
               '自定义状态栏需在 leftSegments 或 rightSegments 中加入 status',
               'For custom layouts, include status in leftSegments or rightSegments',
             ),
-          ].join(' · ') + (!action ? '\n\n' + help() : ''),
+          ].join(' · ') + (!action ? '\n\n' + help() : suffix),
           'info',
         )
       }

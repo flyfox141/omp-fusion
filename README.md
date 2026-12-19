@@ -52,6 +52,10 @@ Unset roles fall back from `lead` to `task` and from `sidekick` to `smol`. Use `
 
 Use `/fusion ui` for display options, `/fusion usage` for session costs and `/fusion language zh` for Chinese. Run `/fusion off` to return to the Lead model.
 
+`/fusion status` shows the selected Lead's last cache usage on the current branch. `/fusion cache` and `/fusion usage` also read Sidekick journals. Time remaining is an estimate based on the request timestamp and reported tier. These reports send no model requests.
+
+`/keepalive on` defaults to 285 seconds, or 3540 seconds for a reported one-hour tier. An explicit interval is respected. Fusion skips an expired window, yields when OMP announces warming or compaction, and stops when projected spending reaches the estimated savings from one cache hit, if prices are available.
+
 When you switch to a regular model in the same session, the first request reminds it to continue directly without waking the former Sidekick. Prior reports stay in the conversation.
 
 Works independently or alongside [omp-orchestrator](https://github.com/flyfox141/omp-orchestrator).

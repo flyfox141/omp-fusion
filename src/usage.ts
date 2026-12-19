@@ -1,13 +1,29 @@
 import { bi } from './preferences.js'
+import { CacheObservation } from './cache.js'
 import { createReadStream } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { ExtensionContext } from '@oh-my-pi/pi-coding-agent'
 
+export function leadCache(ctx: ExtensionContext, lead?: string) {
+  if (!lead) return ''
+  const cache = new CacheObservation()
+  let routed = true
+  for (const entry of ctx.sessionManager.getBranch()) {
+    if (entry.type === 'model_change' && (!entry.role || entry.role === 'default'))
+      routed = entry.model.split(':')[0] === 'fusion/auto'
+    if (entry.type === 'model_preset' && entry.roles?.default)
+      routed = entry.roles.default.split(':')[0] === 'fusion/auto'
+    if (routed || entry.type !== 'message') cache.observe(entry, lead)
+  }
+  return cache.line('Lead')
+}
+
 // Scan child journals only on explicit request. Task receipts duplicate these messages.
 export async function usageReport(ctx: ExtensionContext, childType: string) {
   const totals = new Map<string, number>()
   const ids = new Set<string>()
+  const workers: string[] = []
   let incomplete = false
   type Charge = { usage?: { cost?: { total?: number } } }
   function record(
@@ -38,11 +54,14 @@ export async function usageReport(ctx: ExtensionContext, childType: string) {
       return
     }
     const input = createReadStream(join(dir, id + '.jsonl'))
+    const cache = role === 'Sidekick' ? new CacheObservation() : undefined
     try {
       for await (const line of createInterface({ input, crlfDelay: Infinity })) {
         if (!line) continue
         try {
-          record(JSON.parse(line), role)
+          const entry = JSON.parse(line)
+          record(entry, role)
+          cache?.observe(entry)
         } catch (err) {
           if (!(err instanceof SyntaxError)) throw err
           incomplete = true
@@ -53,6 +72,8 @@ export async function usageReport(ctx: ExtensionContext, childType: string) {
     } finally {
       input.destroy()
     }
+    const summary = cache?.line(role)
+    if (summary) workers.push(summary + ' · ' + id)
   }
   for (const id of ids) await journal(id, 'Sidekick')
   await journal('__advisor', 'Advisor')
@@ -67,6 +88,7 @@ export async function usageReport(ctx: ExtensionContext, childType: string) {
       sum.toFixed(4) +
       (incomplete ? bi('（记录不完整）', ' (incomplete records)') : ''),
     ...lines,
+    ...workers,
     bi(
       '含各分支已记录费用，保活见 /keepalive',
       'Includes all recorded branches. For keepalive see /keepalive.',
