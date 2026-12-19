@@ -199,6 +199,31 @@ it('schedules a single managed timer only while working', async () => {
   h.emit('tool_execution_end', { toolCallId: 'x' })
   expect(vi.getTimerCount()).toBe(0)
 })
+it.each([[32100, 1], [94999, 1], [95000, 2]])('checks prefix coverage at %i tokens', async (cacheRead, calls) => {
+  const h = setup()
+  await h.on()
+  h.emit('message_end', { message: { role: 'assistant', usage: { cacheRead: 40000, cacheWrite: 60000 } } })
+  h.ping.mockResolvedValueOnce({ replyText: 'OK', assistantMessage: { usage: { cacheRead, cost: { total: 0.01 } } } })
+  h.start()
+  await tick(570)
+  expect(h.ping).toHaveBeenCalledTimes(calls)
+})
+
+it('stops gradual erosion against the largest prefix and resets on a new reply', async () => {
+  const h = setup()
+  await h.on()
+  h.reply(100)
+  for (const cacheRead of [100, 96, 92]) {
+    h.ping.mockResolvedValueOnce({ replyText: 'OK', assistantMessage: { usage: { cacheRead, cost: { total: 0 } } } })
+  }
+  h.start()
+  await tick(285 * 4)
+  expect(h.ping).toHaveBeenCalledTimes(3)
+  h.reply(50)
+  await tick(285 * 2)
+  expect(h.ping).toHaveBeenCalledTimes(5)
+})
+
 it('accounts once, waits 285s and caps each round', async () => {
   const h = setup()
   await h.on()

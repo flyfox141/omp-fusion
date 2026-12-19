@@ -37,6 +37,7 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
   const tools = new Set<string>()
   let timer: ReturnType<ExtensionContext['setTimeout']> | undefined
   let active: AbortController | undefined
+  let prefixTokens = 0
   let key = '',
     due = 0,
     count = 0
@@ -98,8 +99,13 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
         },
       })
       if (active !== controller) return
-      if (result.replyText.trim() !== 'OK' || !(result.assistantMessage.usage?.cacheRead > 0))
+      const usage = result.assistantMessage.usage
+      if (result.replyText.trim() !== 'OK' || !(usage?.cacheRead > 0))
         return stop(ctx, () => bi('保活未命中或回复异常', 'cache miss or unexpected reply'))
+      // A short shared prefix can still leave most of a long prompt billed as a fresh write.
+      if (usage.cacheRead < prefixTokens * 0.95)
+        return stop(ctx, () => bi('缓存前缀复用不足 95%', 'less than 95% of cached prefix reused'))
+      prefixTokens = Math.max(prefixTokens, usage.cacheRead + (usage.cacheWrite ?? 0))
       if (count >= 11) return stop(ctx, () => bi('达到上限', 'limit reached'))
       active = undefined
       due = Date.now() + seconds * 1000
@@ -128,6 +134,7 @@ export function registerKeepalive(pi: ExtensionAPI, fusionLead?: () => string | 
     stop(ctx, () => bi('未命中缓存', 'cache miss'))
     if (message.stopReason === 'error' || message.stopReason === 'aborted' || !(message.usage?.cacheRead > 0))
       return
+    prefixTokens = message.usage.cacheRead + (message.usage.cacheWrite ?? 0)
     key = crypto.randomUUID()
     count = 0
     due = Date.now() + seconds * 1000

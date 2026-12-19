@@ -26,10 +26,15 @@ export function registerFusion(pi: ExtensionAPI) {
   }
   let last: string | undefined
   function publish(lead?: Model) {
-    const entry: ProviderModelConfig = {
+    const entry = {
       id: 'auto',
       name: bi('Fusion · 自动', 'Fusion · auto'),
       input: lead?.input ?? ['text'],
+      imageCountBudget: lead?.imageCountBudget,
+      imageInputDecoder: lead?.imageInputDecoder,
+      snapcompactShape: lead?.snapcompactShape,
+      tokenizer: lead?.tokenizer,
+      supportsTools: lead?.supportsTools,
       reasoning: lead?.reasoning ?? true,
       thinking: lead?.thinking,
       cost: lead?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -37,7 +42,7 @@ export function registerFusion(pi: ExtensionAPI) {
       maxTokens: lead?.maxTokens ?? 32000,
       maxContextWindow: lead?.maxContextWindow,
       ...(lead?.promptCache ? { promptCache: lead.promptCache } : {}),
-    }
+    } satisfies ProviderModelConfig & Partial<NonNullable<Model>>
     const key = JSON.stringify(entry)
     if (key === last) return
     if (last) pi.unregisterProvider('fusion')

@@ -48,7 +48,7 @@ Lead 默认把实现和测试交给同一个 Sidekick，完成后审查结果。
 
 主清单还有未完成项时，助手或审查者交付结果后，或 Lead 连续成功操作 10 次未更新清单时，Fusion 会提醒 Lead 核对已验收的进度。等待和发送指令不计入这 10 次操作。
 
-未指定角色时，`lead` 回退到 `task`，`sidekick` 回退到 `smol`。派发前可用 `/fusion sidekick` 单独更换助手。缓存保活默认关闭，仅支持适用的 Magpie 模型，开启后可能产生额外费用。
+未指定角色时，`lead` 回退到 `task`，`sidekick` 回退到 `smol`。派发前可用 `/fusion sidekick` 单独更换助手。缓存保活默认关闭，仅支持适用的 Magpie 模型，开启后可能产生额外费用。若一次保活读取的缓存不足本轮已观测到的最大缓存前缀的 95%，本轮停止保活。
 
 用 `/fusion ui` 调整显示， `/fusion usage` 查看费用， `/fusion language zh` 切换到中文。用 `/fusion off` 返回 Lead 模型。
 

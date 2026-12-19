@@ -1,4 +1,5 @@
 import { normalize } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { ExtensionAPI, ExtensionContext } from '@oh-my-pi/pi-coding-agent'
 import { registerKeepalive } from './keepalive.js'
 import { bi, load, save } from './preferences.js'
@@ -11,6 +12,11 @@ import { isFusion, isVirtual, registerFusion } from './provider.js'
 import { report } from './reports.js'
 import { registerRecovery } from './recovery.js'
 import { migratePair, readRoles, resolveRole, writeRoles } from './roles.js'
+
+const capabilities = [
+  'contextWindow', 'maxTokens', 'maxContextWindow', 'input', 'imageCountBudget', 'imageInputDecoder',
+  'snapcompactShape', 'tokenizer', 'supportsTools', 'reasoning', 'thinking', 'promptCache', 'cost',
+] as const
 
 interface TaskRow {
   index: number
@@ -281,7 +287,8 @@ export default function fusion(pi: ExtensionAPI): void {
       if (
         target &&
         current &&
-        (current.contextWindow !== target.contextWindow || current.maxTokens !== target.maxTokens)
+        isFusion(current) &&
+        capabilities.some((key) => !isDeepStrictEqual(current[key], target[key]))
       )
         void pi.setModel(target).catch(() => ctx.ui.notify('/model fusion/auto', 'warning'))
     }

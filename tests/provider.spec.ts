@@ -32,6 +32,25 @@ function request(h: Host, sessionId = h.sessionId, signal?: AbortSignal) {
   return promise
 }
 
+it('refreshes Lead capabilities at equal limits and clears stale image settings', async () => {
+  const h = await start()
+  const selected = () => ({ ...h.auto, ...h.providers.get('fusion').models[0] })
+  h.ctx.models.list = () => [...h.models, selected()]
+  await h.setModel(selected())
+  const vision = {
+    imageCountBudget: 24, tokenizer: 'o200k', input: ['text', 'image'],
+    snapcompactShape: { variant: '8on22-bw' }, supportsTools: true,
+  }
+  Object.assign(h.models[1], { ...selected(), id: 'worker', provider: 'magpie' }, vision)
+  roles.lead = 'magpie/worker'
+  await h.emit('before_agent_start', { systemPrompt: [] })
+  expect(h.ctx.models.current()).toMatchObject(vision)
+  roles.lead = 'magpie/lead'
+  await h.emit('before_agent_start', { systemPrompt: [] })
+  expect(h.ctx.models.current()).toMatchObject({ input: ['text'] })
+  expect(selected().imageCountBudget).toBeUndefined()
+})
+
 it('keeps credentials and Lead selection local to each main session', async () => {
   const a = await start()
   const b = await start('worker')
