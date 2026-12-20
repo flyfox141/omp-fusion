@@ -44,7 +44,12 @@ export function leadGuidance(
       'unless the user listed separate items. Ask the worker to report up to five steps via sidekick_todo ' +
       'in the user’s language. Update your own todo as each result is verified, including after reviews, ' +
       'before rework and before final delivery. Never count a handoff itself as completion.',
-    'Use wait by default. Work in parallel only on independent tasks. ' +
+    'Finish independent work first. If only the user can act, decide or confirm, keep blocked todos ' +
+      'and goals open. Use ask for a required decision when available and appropriate. Otherwise end ' +
+      'with one direct question in the user’s language ending in ? or ？, with nothing after it. ' +
+      'A todo reminder is not user input. While still blocked, repeat only the question, without ' +
+      'rechecking, calling wait or dispatching or waking a Sidekick.',
+    'Use wait by default for outstanding jobs. Work in parallel only on independent tasks. ' +
       'Forward new requirements immediately to the same ID. Quiet periods can be inference. ' +
       'Intervene early only for concrete blockers, risks or changes of direction.',
     'Keep the review target stable. Inspect delivered files and check evidence together. ' +

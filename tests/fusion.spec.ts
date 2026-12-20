@@ -128,6 +128,8 @@ for (const lead of leads) {
     const [hostPrompt, brief] = h.prompt()
     expect(hostPrompt).toBe('host')
     expect(brief).toContain('agent://Partner42')
+    expect(brief).toContain('one direct question')
+    expect(brief).toContain('A todo reminder is not user input')
     expect(brief.includes('verified files and symbols')).toBe(flash.includes(worker))
     expect(brief.includes('locate the code')).toBe(independent.includes(worker))
     expect(brief).not.toContain('compatibility rules')
