@@ -130,6 +130,8 @@ for (const lead of leads) {
     expect(brief).toContain('agent://Partner42')
     expect(brief).toContain('one direct question')
     expect(brief).toContain('A todo reminder is not user input')
+    expect(brief).toContain('unique phase names')
+    expect(brief).toContain('group all tasks for each phase in one items array')
     expect(brief).toContain('soft request budget cancellation')
     expect(brief).toContain('last checkpoint')
     expect(brief.includes('verified files and symbols')).toBe(flash.includes(worker))
