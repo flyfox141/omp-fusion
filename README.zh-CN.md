@@ -34,11 +34,13 @@ omp
 
 Lead 默认把实现和测试交给同一个 Sidekick，完成后审查结果。Astra、Fable 或 Opus 担任 Lead 时，会给 Flash 助手更具体的示例和算法步骤。GLM、Kimi 和 MiniMax 助手根据约定的接口和验收要求自行选择实现方式。名称同时匹配时优先采用 Flash 指导。
 
-每条请求中，Fusion 最多提醒一次，将 Lead 首次对项目的 `write` 或 `edit` 暂停并建议委派。小改动或明确要求 Lead 亲自处理时，确认助手停止后即可在下一回合继续。助手工作期间，Fusion 会阻止 Lead 通过原生工具修改项目、重复派发 Sidekick 或执行 `/fusion restart`。通过 shell 或 eval 写入时依靠 Lead 遵守同样的规则。规划文档和代理通信仍可使用。
+每条请求中，Fusion 最多提醒一次，将 Lead 首次对项目的 `write` 或 `edit` 暂停并建议委派。小改动或明确要求 Lead 亲自处理时，确认助手停止后即可在下一回合继续。助手工作期间，Fusion 会阻止 Lead 通过原生工具修改项目、重复派发 Sidekick 或执行 `/fusion restart`。精确的 `write proc://<job-id>/kill` 仍会交给宿主校验，即使助手忙碌也不会消耗委派提醒。通过 shell 或 eval 写入时依靠 Lead 遵守同样的规则。规划文档和代理通信仍可使用。
 
 随插件安装的 `fusion-sidekick` 可以按 OMP 权限编辑文件和执行命令。用 `/fusion history` 和 `/fusion log` 查看助手的工作，或在空闲时用 `/fusion restart` 让下一次派发使用新助手。
 
-多步任务中，Sidekick 用 `sidekick_todo` 汇报自己的步骤。`wait` 面板显示助手报告的完成数、当前步骤和最近两次工具活动。插话打断等待时，面板收起，状态栏仍可显示助手是否在运行。再次等待时继续显示进度。Lead 验收后更新主清单。
+多步任务中，Sidekick 用 `sidekick_todo` 汇报自己的步骤，仅在验证进度后更新。`wait` 面板显示助手报告的完成数、当前步骤和最近两次工具活动。插话打断等待时，面板收起，状态栏仍可显示助手是否在运行。再次等待时继续显示进度。Lead 验收后更新主清单。
+
+`wait` 的“仍在运行”长提示在每个不中断的活动 Sidekick 任务中只显示一次；交付、重置或新任务后会重新启用。长任务中 Sidekick 使用可独立验证的里程碑；收到原生预算通知时，在取消前返回包含已验证证据、改动文件、未完成工作和下一步的检查点。若运行被软请求预算取消，Lead 依据 `history://<id>` 和工作区证据恢复，不假设任务已完成。
 
 在 Goal 模式下，Lead 等待相关工作结束，逐项验收目标后调用 `goal({"op":"complete"})`。勾完清单不会自动关闭目标。
 

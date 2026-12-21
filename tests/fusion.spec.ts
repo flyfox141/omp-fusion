@@ -130,6 +130,8 @@ for (const lead of leads) {
     expect(brief).toContain('agent://Partner42')
     expect(brief).toContain('one direct question')
     expect(brief).toContain('A todo reminder is not user input')
+    expect(brief).toContain('soft request budget cancellation')
+    expect(brief).toContain('last checkpoint')
     expect(brief.includes('verified files and symbols')).toBe(flash.includes(worker))
     expect(brief.includes('locate the code')).toBe(independent.includes(worker))
     expect(brief).not.toContain('compatibility rules')
@@ -387,6 +389,56 @@ it('lets Sidekick report to its Lead but not wake or spawn other agents', () => 
   expect(call('edit', { path: 'agent://Other' })).toBeUndefined()
   expect(call('read', { path: 'agent://Other' })).toBeUndefined()
 })
+it('lets only an exact proc kill write reach host validation without using the reminder', async () => {
+  const h = setup()
+  await h.command()
+  const write = (path: string) => h.emit('tool_call', { toolName: 'write', input: { path } })
+  expect(write('proc://Build-1/kill')).toBeUndefined()
+  expect(write('proc://Sidekick-2-2/kill')).toBeUndefined()
+  expect(h.projectWrite()?.block).toBe(true)
+  expect(h.projectWrite()?.reason).toContain('use task')
+
+  for (const path of [
+    'proc://Build-1',
+    'proc://Build-1/streams',
+    'proc://Build-1/mode',
+    'proc://Build-1/../kill',
+    'proc://../kill',
+    'proc://Build-1/kill?x=1',
+    'proc://Build-1/kill ',
+    ' proc://Build-1/kill',
+    'proc://Build-1/kill/extra',
+    'proc://a/b/kill',
+    'proc:///kill',
+    'PROC://Build-1/kill',
+    'procx://Build-1/kill',
+  ])
+    expect(write(path)?.block).toBe(true)
+  expect(
+    h.emit('tool_call', {
+      toolName: 'edit',
+      input: { paths: ['proc://Build-1/kill'] },
+    })?.block,
+  ).toBe(true)
+  expect(
+    h.emit('tool_call', {
+      toolName: 'edit',
+      input: { paths: ['proc://Build-1/kill', 'src/a.ts'] },
+    })?.block,
+  ).toBe(true)
+})
+
+it('passes an exact proc kill write while the partner is busy', async () => {
+  const h = setup()
+  await h.command()
+  h.spawn()
+  h.end({ async: { jobId: 'Build-1' } })
+  h.running.push({ type: 'task', agentId: 'Build-1' })
+  expect(h.projectWrite()?.block).toBe(true)
+  expect(h.emit('tool_call', { toolName: 'write', input: { path: 'proc://Build-1/kill' } })).toBeUndefined()
+  expect(h.projectWrite()?.block).toBe(true)
+})
+
 it('leaves other subagents and the main session unrestricted', () => {
   const h = setup()
   Object.assign(h.ctx.agent, { kind: 'sub', name: 'reviewer', parentId: 'Main' })

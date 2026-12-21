@@ -34,11 +34,13 @@ Try this in an empty working directory.
 
 The Lead normally hands implementation and tests to the same Sidekick, then reviews the result. With Astra, Fable or Opus as Lead, Flash workers get more detailed examples and algorithm steps. GLM, Kimi and MiniMax workers choose their own implementation within the agreed interface and checks. Flash takes priority when both names match.
 
-Fusion can pause the Lead's first project `write` or `edit` once per request to suggest delegation. For small edits or explicit Lead-only work, the Lead can proceed on the next turn once the worker stops. While the Sidekick is working, Fusion blocks native project edits by the Lead, duplicate Sidekick dispatches and `/fusion restart`. Shell and eval writes rely on the Lead following the same rule. Planning documents and agent messages remain available.
+Fusion can pause the Lead's first project `write` or `edit` once per request to suggest delegation. For small edits or explicit Lead-only work, the Lead can proceed on the next turn once the worker stops. While the Sidekick is working, Fusion blocks native project edits by the Lead, duplicate Sidekick dispatches and `/fusion restart`. An exact `write proc://<job-id>/kill` still reaches host validation, even while the Sidekick is busy, without using the delegation reminder. Shell and eval writes rely on the Lead following the same rule. Planning documents and agent messages remain available.
 
 The bundled `fusion-sidekick` can edit files and run commands with OMP permissions. Use `/fusion history` and `/fusion log` to inspect its work, or `/fusion restart` when idle to request a fresh worker on the next dispatch.
 
-For multi-step work, the Sidekick reports its own steps through `sidekick_todo`. The `wait` panel shows reported progress and the two latest tool calls. Interrupting a wait hides the panel until the next wait. The status bar can still show whether the worker is running. The Lead updates the main checklist after review.
+For multi-step work, the Sidekick reports its own steps through `sidekick_todo`, updating only verified progress. The `wait` panel shows reported progress and the two latest tool calls. Interrupting a wait hides the panel until the next wait. The status bar can still show whether the worker is running. The Lead updates the main checklist after review.
+
+The long still-running note from `wait` is shown once per uninterrupted active Sidekick job; delivery, reset or a new job re-enables it. For long jobs the Sidekick uses independent verifiable milestones and, when a native budget notice arrives, returns a checkpoint with verified evidence, changed files, outstanding work and the next step before cancellation. If the run is cancelled by its soft request budget, the Lead resumes from `history://<id>` and the workspace evidence instead of assuming completion.
 
 In Goal mode, the Lead waits for outstanding work and verifies the full objective before calling `goal` with `op: "complete"`. Finishing the checklist alone does not close the goal.
 

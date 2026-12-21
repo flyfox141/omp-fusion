@@ -59,8 +59,10 @@ const sidekickDenied = () => ({
   ),
 })
 
-function planningOrMessage(path: unknown) {
+function planningOrMessage(path: unknown, toolName?: string) {
   if (typeof path !== 'string') return false
+  // The host validates and cancels the job; Fusion only lets an exact kill write reach it.
+  if (toolName === 'write' && /^proc:\/\/[A-Za-z0-9][A-Za-z0-9._-]*\/kill$/.test(path)) return true
   if (/^(agent|local|plan):\/\//i.test(path)) return true
   return /(?:^|\/)docs\/(?:superpowers\/)?(?:plans|specs)\/.+\.md$/i.test(normalize(path))
 }
@@ -207,8 +209,8 @@ export default function fusion(pi: ExtensionAPI): void {
     const paths = event.toolName === 'edit' ? event.input.paths : undefined
     if (
       Array.isArray(paths) && paths.length
-        ? paths.every(planningOrMessage)
-        : planningOrMessage(event.input.path)
+        ? paths.every((path) => planningOrMessage(path, event.toolName))
+        : planningOrMessage(event.input.path, event.toolName)
     )
       return
     sync(ctx)

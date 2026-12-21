@@ -44,6 +44,10 @@ export function leadGuidance(
       'unless the user listed separate items. Ask the worker to report up to five steps via sidekick_todo ' +
       'in the user’s language. Update your own todo as each result is verified, including after reviews, ' +
       'before rework and before final delivery. Never count a handoff itself as completion.',
+    'For long jobs, have the Sidekick use independent verifiable milestones and update sidekick_todo ' +
+      'only on verified progress. If a native budget warning or soft request budget cancellation ' +
+      'stops it, inspect history://<id> and the workspace for its last checkpoint (verified evidence, ' +
+      'changed files, outstanding work or jobs and next step), then resume with a narrower next step.',
     'Finish independent work first. If only the user can act, decide or confirm, keep blocked todos ' +
       'and goals open. Use ask for a required decision when available and appropriate. Otherwise end ' +
       'with one direct question in the user’s language ending in ? or ？, with nothing after it. ' +

@@ -2,7 +2,7 @@ import { it, expect, vi, afterEach } from 'vitest'
 import { host } from './host.js'
 import fusion from '../src/index.js'
 afterEach(() => vi.useRealTimers())
-async function pair() {
+async function pair(partnerId = 'Worker') {
   vi.useFakeTimers()
   const h = host()
   fusion(h.pi)
@@ -12,12 +12,12 @@ async function pair() {
   h.emit('tool_execution_end', {
     toolName: 'task',
     toolCallId: 't',
-    result: { details: { async: { jobId: 'Worker' } } },
+    result: { details: { async: { jobId: partnerId } } },
   })
   const worker = host()
-  worker.ctx.agent = { kind: 'sub', id: 'Worker', parentId: 'Main', name: 'fusion-sidekick' }
+  worker.ctx.agent = { kind: 'sub', id: partnerId, parentId: 'Main', name: 'fusion-sidekick' }
   fusion(worker.pi)
-  const send = (path = 'agent://Worker', isError = false) =>
+  const send = (path = 'agent://' + partnerId, isError = false) =>
     h.emit('tool_result', { toolName: 'write', input: { path }, content: [], isError })
   const wait = () => h.emit('tool_call', { toolName: 'wait', input: {} })
   return { ...h, send, wait, worker }
@@ -129,4 +129,189 @@ it('preserves the warning and points only this partner to the published answer',
   expect(warn('Worker')?.additionalContext).toContain('agent://Worker')
   await h.cmd('fusion', 'off')
   expect(warn('Worker')).toBeUndefined()
+})
+
+it('suppresses repeated still-running notes for one active job regardless of elapsed time or requests', async () => {
+  const h = await pair()
+  const result = (text: string) =>
+    h.emit('tool_result', { toolName: 'wait', input: {}, content: [{ type: 'text', text }] })
+  const running = (job: string, elapsed = '4m5s', req = '91 req') =>
+    '## Still Running (1)\n\n- `' + job + '` [task] — Worker — ' + elapsed + ' · ' + req
+  h.running.push({ type: 'task', agentId: 'Worker', id: 'Worker-2-2', startTime: 1 })
+  expect(result(running('Worker-2-2'))?.additionalContext).toContain('agent://Worker')
+  expect(result(running('Worker-2-2', '9m8s', '180 req'))).toBeUndefined()
+  expect(result('Wait interrupted by message.')).toBeUndefined()
+  expect(result(running('Worker-2-2', '9m9s', '181 req'))).toBeUndefined()
+
+  // A real user message or successful partner steering re-enables one note.
+  h.emit('message_start', { message: { role: 'custom', customType: 'async-result' } })
+  expect(result(running('Worker-2-2', '9m10s', '182 req'))).toBeUndefined()
+  h.emit('message_start', { message: { role: 'user' } })
+  expect(result(running('Worker-2-2', '9m11s', '183 req'))?.additionalContext).toContain('agent://Worker')
+  expect(result(running('Worker-2-2', '9m12s', '184 req'))).toBeUndefined()
+  h.send()
+  expect(result(running('Worker-2-2', '9m13s', '185 req'))?.additionalContext).toContain('agent://Worker')
+  expect(result(running('Worker-2-2', '9m14s', '186 req'))).toBeUndefined()
+  h.send('agent://Worker', true)
+  expect(result(running('Worker-2-2', '9m15s', '187 req'))).toBeUndefined()
+
+  // A different job does not consume the partner's note state.
+  h.running.push({ type: 'task', agentId: 'Other', id: 'Other', startTime: 2 })
+  expect(result('## Still Running (2)\n\n- `Other` [task] — Other — 1s')).toBeUndefined()
+  h.running.pop()
+
+  // A new task or run identity gets one fresh note.
+  h.running.push({ type: 'task', agentId: 'Worker', id: 'Worker-2-3', startTime: 3 })
+  expect(result(running('Worker-2-3'))?.additionalContext).toContain('agent://Worker')
+  expect(result(running('Worker-2-3', '1m', '4 req'))).toBeUndefined()
+
+  // Missing-reply advice is independent of the still-running suppression.
+  expect(
+    h.emit('tool_result', {
+      toolName: 'wait',
+      input: {},
+      content: [{ type: 'text', text: '`Worker` finished its turn without replying. Ask again.' }],
+    })?.additionalContext,
+  ).toContain('agent://Worker')
+})
+
+it('clears the still-running note on delivery, reset and session changes', async () => {
+  const h = await pair()
+  const result = (text: string, details?: object) =>
+    h.emit('tool_result', {
+      toolName: 'wait',
+      input: {},
+      content: [{ type: 'text', text }],
+      details,
+    })
+  const running = '## Still Running (1)\n\n- `Worker-2-2` [task] — Worker — 4m5s'
+  const completed =
+    '## Completed (1)\n\n### Worker-2-2 [task] — completed\nLabel: Worker\nDelivery: delivered by this wait — it finished while you were waiting.'
+  const delivered = {
+    op: 'wait',
+    jobs: [{ id: 'Worker-2-2', type: 'task', status: 'completed', label: 'Worker', agentUrlId: 'Worker' }],
+  }
+  h.running.push({ type: 'task', agentId: 'Worker', id: 'Worker-2-2', startTime: 1 })
+  expect(result(running)?.additionalContext).toContain('agent://Worker')
+  expect(result(running)).toBeUndefined()
+  expect(result(completed, delivered)).toBeUndefined()
+  expect(result(running)?.additionalContext).toContain('agent://Worker')
+  h.emit('session_clear')
+  expect(result(running)?.additionalContext).toContain('agent://Worker')
+  expect(result(running)).toBeUndefined()
+  h.emit('session_switch')
+  expect(result(running)?.additionalContext).toContain('agent://Worker')
+  await h.cmd('fusion', 'off')
+  expect(result(running)).toBeUndefined()
+})
+
+it('explains genuine current-partner soft request budget cancellation receipts', async () => {
+  const h = await pair('Sidekick-3')
+  const error =
+    'Wake turn was cancelled: Soft request budget exceeded (91 requests; budget 60). No answer was produced. See history://Sidekick-3 for details.'
+  const receipt = [
+    '## Completed (1)',
+    '',
+    '### Sidekick-3 [task] — failed',
+    'Label: Sidekick-3',
+    'Delivery: delivered by this wait — it finished while you were waiting.',
+    'Error: ' + error,
+  ].join('\n')
+  const result = (text: string, details?: object) =>
+    h.emit('tool_result', {
+      toolName: 'wait',
+      input: {},
+      content: [{ type: 'text', text }],
+      details,
+    })
+  const cancelled = {
+    op: 'wait',
+    jobs: [
+      {
+        id: 'Sidekick-3',
+        type: 'task',
+        status: 'failed',
+        label: 'Sidekick-3',
+        agentUrlId: 'Sidekick-3',
+        errorText: error,
+      },
+    ],
+  }
+  const advice = result(receipt, cancelled)?.additionalContext
+  expect(advice).toContain('history://Sidekick-3')
+  expect(advice).toContain('soft request budget')
+  expect(advice).toContain('partial report')
+  expect(advice).not.toContain('No answer was produced')
+  // Rendered text alone must not trigger; only structured current-partner receipts do.
+  expect(result(receipt)).toBeUndefined()
+
+  const other = await pair('Worker')
+  const otherResult = (text: string, details?: object) =>
+    other.emit('tool_result', {
+      toolName: 'wait',
+      input: {},
+      content: [{ type: 'text', text }],
+      details,
+    })
+  expect(otherResult(receipt, cancelled)).toBeUndefined()
+  const variedError = error
+    .replaceAll('Sidekick-3', 'Worker')
+    .replace('91 requests; budget 60', '240 requests; budget 120')
+  const varied = {
+    op: 'wait',
+    jobs: [
+      {
+        id: 'Worker-2',
+        type: 'task',
+        status: 'cancelled',
+        label: 'Worker',
+        agentUrlId: 'Worker',
+        errorText: variedError,
+      },
+    ],
+  }
+  expect(otherResult(receipt.replaceAll('Sidekick-3', 'Worker'), varied)?.additionalContext).toContain(
+    'narrower next step',
+  )
+  const similar = {
+    op: 'wait',
+    jobs: [
+      {
+        id: 'Worker-2',
+        type: 'task',
+        status: 'failed',
+        label: 'Worker-2',
+        errorText: variedError,
+      },
+    ],
+  }
+  expect(otherResult(receipt, similar)).toBeUndefined()
+  const nested = [
+    '## Completed (2)',
+    '',
+    '### Other [task] — completed',
+    'Label: Other',
+    '```json',
+    '{"Note":"Error: Soft request budget exceeded (1 requests; budget 1)"}',
+    '```',
+    '',
+    '### Worker-2 [task] — failed',
+    'Label: Worker',
+    'Error: ' + variedError,
+  ].join('\n')
+  const nestedDetails = {
+    op: 'wait',
+    jobs: [
+      { id: 'Other', type: 'task', status: 'completed', label: 'Other', agentUrlId: 'Other' },
+      {
+        id: 'Worker-2',
+        type: 'task',
+        status: 'failed',
+        label: 'Worker',
+        agentUrlId: 'Worker',
+        errorText: variedError,
+      },
+    ],
+  }
+  expect(otherResult(nested, nestedDetails)?.additionalContext).toContain('history://Worker')
 })
