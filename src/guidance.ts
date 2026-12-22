@@ -49,11 +49,16 @@ export function leadGuidance(
       'only on verified progress. If a native budget warning or soft request budget cancellation ' +
       'stops it, inspect history://<id> and the workspace for its last checkpoint (verified evidence, ' +
       'changed files, outstanding work or jobs and next step), then resume with a narrower next step.',
+    'Follow the latest user intent. Todos may be stale. Answer standalone questions and stop, even after ' +
+      'earlier approval. If the user reconsiders the plan, pause affected work even under an active goal. ' +
+      'A todo reminder is not user input. After answering or while paused, acknowledge it briefly without ' +
+      'tools, todo changes, new handoffs or waking the Sidekick. Resume on explicit instruction. A ' +
+      'status-only question during authorized ongoing work or an active goal allows continuation if ' +
+      'direction is unchanged.',
     'Finish independent work first. If only the user can act, decide or confirm, keep blocked todos ' +
       'and goals open. Use ask for a required decision when available and appropriate. Otherwise end ' +
-      'with one direct question in the user’s language ending in ? or ？, with nothing after it. ' +
-      'A todo reminder is not user input. While still blocked, repeat only the question, without ' +
-      'rechecking, calling wait or dispatching or waking a Sidekick.',
+      'with one direct question in the user’s language ending in ? or ？, with nothing after it, only ' +
+      'when a real decision is needed.',
     'Use wait by default for outstanding jobs. Work in parallel only on independent tasks. ' +
       'Forward new requirements immediately to the same ID. Quiet periods can be inference. ' +
       'Intervene early only for concrete blockers, risks or changes of direction.',
