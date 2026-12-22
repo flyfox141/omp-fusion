@@ -1,5 +1,5 @@
 import { it, expect, vi, afterEach } from 'vitest'
-import { host } from './host.js'
+import { host, roles } from './host.js'
 import fusion from '../src/index.js'
 afterEach(() => vi.useRealTimers())
 async function pair(partnerId = 'Worker') {
@@ -46,6 +46,26 @@ it('protects the registration gap independently of wait and then follows the sna
   h.send()
   h.emit('session_switch')
   expect(spawn()?.model).toEqual(['magpie/worker'])
+})
+
+it('keeps an active wait wake window when a Lead refresh arrives while busy', async () => {
+  const h = await pair()
+  h.models.push({ provider: 'magpie', id: 'lead2' })
+  h.running.push({ type: 'task', agentId: 'Worker' })
+  h.send()
+  h.running.length = 0
+  let ready = false
+  const waiting = Promise.resolve(h.wait()).then(() => (ready = true))
+  await vi.advanceTimersByTimeAsync(5)
+  expect(ready).toBe(false)
+  roles.lead = 'magpie/lead2'
+  h.emit('context', { messages: [] })
+  await vi.advanceTimersByTimeAsync(5)
+  expect(ready).toBe(false)
+  h.worker.emit('turn_start')
+  await vi.advanceTimersByTimeAsync(5)
+  expect(ready).toBe(true)
+  await waiting
 })
 
 it('lets the revived worker start before native wait checks for its job', async () => {

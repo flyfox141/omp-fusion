@@ -11,7 +11,7 @@ import { leadCache, usageReport } from './usage.js'
 import { isFusion, isVirtual, registerFusion } from './provider.js'
 import { report } from './reports.js'
 import { registerRecovery } from './recovery.js'
-import { migratePair, readRoles, resolveRole, writeRoles } from './roles.js'
+import { migratePair, readRoles, resolveRole, writeRoles, type ResolvedRole } from './roles.js'
 
 const capabilities = [
   'contextWindow', 'maxTokens', 'maxContextWindow', 'input', 'imageCountBudget', 'imageInputDecoder',
@@ -59,6 +59,7 @@ const sidekickDenied = () => ({
   ),
 })
 
+const aliasSpec = /^(?:@|pi\/|\*)/
 function planningOrMessage(path: unknown, toolName?: string) {
   if (typeof path !== 'string') return false
   // The host validates and cancels the job; Fusion only lets an exact kill write reach it.
@@ -70,8 +71,8 @@ function planningOrMessage(path: unknown, toolName?: string) {
 export default function fusion(pi: ExtensionAPI): void {
   load()
   let specs: ReturnType<typeof readRoles> | undefined
-  let workerSelector: string | undefined, leadEffort: string | undefined
-  let workerId: string | undefined
+  let worker: ResolvedRole | undefined, leadEffort: string | undefined
+  let deferred = false
   const publish = registerFusion(pi)
   let lead: ReturnType<ExtensionContext['models']['current']>
   let active = false,
@@ -132,6 +133,32 @@ export default function fusion(pi: ExtensionAPI): void {
   let background: { call: string; index: number } | undefined
   let provisional: { call: string; previous?: Partner; model?: string } | undefined
   const available = (ctx: ExtensionContext) => ctx.models.list().some((m) => identity(m) === selected)
+  function clearPartnerIfChanged() {
+    if (child && (child.selector ?? child.sidekick) !== worker?.selector) {
+      child = undefined
+      detached = undefined
+    }
+    if (detached && (detached.selector ?? detached.sidekick) !== worker?.selector) detached = undefined
+  }
+  function refreshSelectedModel(ctx: ExtensionContext) {
+    if (!active || !selected || !lead) return
+    const target = ctx.models.list().find(isFusion)
+    const current = ctx.models.current()
+    if (
+      target &&
+      current &&
+      isFusion(current) &&
+      capabilities.some((key) => !isDeepStrictEqual(current[key], target[key]))
+    )
+      void pi.setModel(target).catch(() => ctx.ui.notify('/model fusion/auto', 'warning'))
+  }
+  function notifyMissing(ctx: ExtensionContext) {
+    if (active && !selected)
+      ctx.ui.notify(
+        bi('请用 /fusion setup 设置可用配对', 'Choose an available pair with /fusion setup.'),
+        'warning',
+      )
+  }
 
   // Drop in-flight receipts without losing the partner restored from the session journal.
   function clearDispatch() {
@@ -248,7 +275,7 @@ export default function fusion(pi: ExtensionAPI): void {
   async function updateRoles(ctx: ExtensionContext, pair: Parameters<typeof writeRoles>[0]) {
     try {
       await writeRoles(pair)
-      sync(ctx)
+      sync(ctx, false, true)
       return true
     } catch {
       ctx.ui.notify(
@@ -258,47 +285,60 @@ export default function fusion(pi: ExtensionAPI): void {
       return false
     }
   }
-  function sync(ctx: ExtensionContext, force = false) {
+  function sync(ctx: ExtensionContext, force = false, refreshAlias = false) {
     if (ctx.agent.kind !== 'main') return
     const enabled = isFusion(ctx.models.current())
     const next = readRoles()
-    if (!force && enabled === active && specs && next.lead === specs.lead && next.sidekick === specs.sidekick)
-      return
-    if (!force && enabled && active && writerBusy(ctx)) return
-    active = enabled
+    const changedSpecs = !specs || next.lead !== specs.lead || next.sidekick !== specs.sidekick
+    const changedActive = enabled !== active
+    if (!force && !changedSpecs && !changedActive) {
+      const deferredReady = deferred && enabled && !writerBusy(ctx)
+      const aliasBoundary =
+        refreshAlias && enabled && (aliasSpec.test(next.lead ?? '') || aliasSpec.test(next.sidekick ?? ''))
+      if (!deferredReady && !aliasBoundary) return
+    }
+    const primary = resolveRole(ctx, next.lead)
+    const nextWorker = resolveRole(ctx, next.sidekick)
+    const leadChanged = (lead ? identity(lead) : undefined) !== primary?.id || leadEffort !== primary?.effort
+    const workerChanged = worker?.selector !== nextWorker?.selector
     specs = next
-    reset(ctx)
-    const primary = resolveRole(ctx, next.lead),
-      worker = resolveRole(ctx, next.sidekick)
-    lead = primary?.model
-    leadEffort = primary?.effort
-    workerSelector = worker?.selector
-    workerId = worker?.model.id
-    selected = enabled && lead && worker ? worker.id : null
-    if (child && (child.selector ?? child.sidekick) !== workerSelector) {
-      child = undefined
-      detached = undefined
+    if (!force && !changedActive && !leadChanged && !workerChanged) {
+      deferred = false
+      return
     }
-    if (detached && (detached.selector ?? detached.sidekick) !== workerSelector) detached = undefined
-    if (selected !== glm || fastRoot !== sessionRoot(ctx)) nativeThinking()
-    recovery.attach(ctx, !!selected)
+    const deferWorker = workerChanged && enabled && active && !force && writerBusy(ctx)
+    if (deferWorker) {
+      if (!deferred || leadChanged) selectionVersion++
+      deferred = true
+      if (!leadChanged) return
+      active = enabled
+      lead = primary?.model
+      leadEffort = primary?.effort
+      if (enabled && lead && worker && !selected) selected = worker.id
+    } else if (force || changedActive || workerChanged) {
+      active = enabled
+      deferred = false
+      reset(ctx)
+      lead = primary?.model
+      leadEffort = primary?.effort
+      worker = nextWorker
+      selected = enabled && lead && worker ? worker.id : null
+      clearPartnerIfChanged()
+      if (selected !== glm || fastRoot !== sessionRoot(ctx)) nativeThinking()
+      recovery.attach(ctx, !!selected)
+    } else {
+      active = enabled
+      deferred = false
+      selectionVersion++
+      lead = primary?.model
+      leadEffort = primary?.effort
+      const previousSelected = selected
+      if (enabled && lead && worker && !selected) selected = worker.id
+      if (selected !== previousSelected) recovery.attach(ctx, !!selected)
+    }
     publish(ctx, worker ? lead : undefined, leadEffort)
-    if (enabled && selected && lead) {
-      const target = ctx.models.list().find(isFusion)
-      const current = ctx.models.current()
-      if (
-        target &&
-        current &&
-        isFusion(current) &&
-        capabilities.some((key) => !isDeepStrictEqual(current[key], target[key]))
-      )
-        void pi.setModel(target).catch(() => ctx.ui.notify('/model fusion/auto', 'warning'))
-    }
-    if (enabled && !selected)
-      ctx.ui.notify(
-        bi('请用 /fusion setup 设置可用配对', 'Choose an available pair with /fusion setup.'),
-        'warning',
-      )
+    refreshSelectedModel(ctx)
+    notifyMissing(ctx)
     bar.refresh(ctx)
   }
   // Older Sidekicks saved @task alongside the concrete spawn model. OMP resolves
@@ -385,8 +425,8 @@ export default function fusion(pi: ExtensionAPI): void {
     const reservation = event.parentToolCallId && pending.get(event.parentToolCallId)
     if (reservation && event.itemIndex !== reservation.index) reservation.single = false
     if (event.agent !== AGENT) return
-    sync(ctx)
-    if (!selected || !available(ctx))
+    sync(ctx, false, true)
+    if (!selected || !lead || !available(ctx))
       return {
         block: true,
         reason: bi('请先用 /fusion 选择可用的 Sidekick', 'Choose a Sidekick with /fusion setup first.'),
@@ -412,7 +452,7 @@ export default function fusion(pi: ExtensionAPI): void {
       provisional = undefined
       pending.set(event.parentToolCallId, { index: event.itemIndex, single: event.itemIndex === 0 })
     }
-    return { model: [workerSelector ?? selected], note: 'Fusion Sidekick' }
+    return { model: [worker?.selector ?? selected], note: 'Fusion Sidekick' }
   })
   pi.on('tool_call', (event, ctx) => {
     if (ctx.agent.kind === 'sub' && ctx.agent.name === AGENT && sidekickOverreach(event, ctx))
@@ -460,7 +500,7 @@ export default function fusion(pi: ExtensionAPI): void {
       remind = false
       if (provisional?.call !== call) provisional = { call, previous: child, model: actual }
       detached = undefined
-      child = { id, sidekick: selected, selector: workerSelector }
+      child = { id, sidekick: selected, selector: worker?.selector }
       pi.appendEntry(CHILD, child)
       actual = undefined
     }
@@ -491,6 +531,7 @@ export default function fusion(pi: ExtensionAPI): void {
   let lastRequestFusion = false
   pi.on('context', (event, ctx) => {
     if (ctx.agent.kind !== 'main') return
+    sync(ctx, false, true)
     const model = ctx.models.current()
     const previous = lastRequestFusion
     lastRequestFusion = isFusion(model)
@@ -507,12 +548,12 @@ export default function fusion(pi: ExtensionAPI): void {
     return { messages: event.messages }
   })
   pi.on('before_agent_start', (event, ctx) => {
-    sync(ctx)
-    if (ctx.agent.kind !== 'main' || !selected || !lead || !workerId || !available(ctx)) return
+    sync(ctx, false, true)
+    if (ctx.agent.kind !== 'main' || !selected || !lead || !worker || !available(ctx)) return
     return {
       systemPrompt: [
         ...event.systemPrompt,
-        leadGuidance(lead.id, workerId, child?.sidekick === selected ? child.id : undefined, resumable()),
+        leadGuidance(lead.id, worker.model.id, child?.sidekick === selected ? child.id : undefined, resumable()),
       ],
     }
   })
@@ -632,7 +673,8 @@ export default function fusion(pi: ExtensionAPI): void {
     if (version !== selectionVersion || (!lead && action === 'setup')) return
     const choice = await ctx.ui.select(bi('选择 Sidekick 模型', 'Select the Sidekick model'), choices)
     if (version !== selectionVersion || !choice) return
-    if ((child && choice !== child.sidekick) || writerBusy(ctx))
+    const sameWorker = !!child && choice === child.sidekick
+    if ((child && !sameWorker) || (writerBusy(ctx) && !sameWorker))
       return ctx.ui.notify(
         bi(
           '已派发，请在新会话切换 Sidekick',
@@ -645,15 +687,18 @@ export default function fusion(pi: ExtensionAPI): void {
     if (!leadId) return ctx.ui.notify('/fusion setup', 'warning')
     if (!load()) return ctx.ui.notify('Invalid fusion.json', 'error')
     const worker = resolveRole(ctx, specs?.sidekick)
-    const nextWorker = worker?.id === choice ? worker.selector : choice
+    const keepWorker = !!specs?.sidekick && worker?.id === choice
+    const nextWorker = keepWorker && worker ? worker.selector : choice
     const primary = resolveRole(ctx, specs?.lead)
     const nextLead = primary?.id === leadId ? primary.selector : leadId
     if (
       !(await updateRoles(
         ctx,
-        action === 'sidekick' && specs?.lead
-          ? { sidekick: nextWorker }
-          : { lead: nextLead, sidekick: nextWorker },
+        action === 'setup' && keepWorker
+          ? { lead: nextLead }
+          : action === 'sidekick' && specs?.lead
+            ? { sidekick: nextWorker }
+            : { lead: nextLead, sidekick: nextWorker },
       ))
     )
       return
@@ -685,7 +730,7 @@ export default function fusion(pi: ExtensionAPI): void {
     async handler(args, ctx) {
       if (ctx.agent.kind !== 'main') return
       const action = args.trim()
-      sync(ctx)
+      sync(ctx, false, true)
       const cache = /^(cache|usage|status)(?:\s|$)/.test(action) ? leadCache(ctx, lead && identity(lead)) : ''
       const suffix = cache ? '\n' + cache : ''
       if (/^(cache|history|log)(?:\s|$)/.test(action)) {
@@ -739,7 +784,7 @@ export default function fusion(pi: ExtensionAPI): void {
         if (!choice || version !== selectionVersion) return
         if (choice !== 'en' && choice !== 'zh') return ctx.ui.notify('/fusion language [en | zh]', 'warning')
         if (persist(ctx, { language: choice })) {
-          publish(ctx, workerSelector ? lead : undefined, leadEffort)
+          publish(ctx, worker ? lead : undefined, leadEffort)
           bar.refresh(ctx)
           ctx.ui.notify(bi('已切换为中文', 'Language set to English.'), 'info')
         }
@@ -755,7 +800,7 @@ export default function fusion(pi: ExtensionAPI): void {
           [
             'Fusion ' + (selected ? 'on' : 'off') + ' · ' + (current ? identity(current) : '—'),
             'Lead ' + (specs?.lead ?? '—'),
-            'Sidekick ' + (specs?.sidekick ?? '—'),
+            'Sidekick ' + ((deferred ? worker?.selector : undefined) ?? specs?.sidekick ?? '—'),
             bi('乱码恢复 ', 'Recovery ') + (recovery.enabled() ? 'on' : 'off'),
             ...(selected === glm
               ? [bi('助手思考 ', 'Sidekick thinking ') + (fastRoot ? 'fast' : 'native')]

@@ -119,6 +119,113 @@ it('keeps the replacement provider live when the old instance shuts down late', 
   expect(old.ctx.modelRegistry.getApiKey).not.toHaveBeenCalled()
 })
 
+it('routes context-only Lead, effort and alias updates to the next provider request while busy', async () => {
+  const h = await start()
+  h.models.push({ provider: 'magpie', id: 'lead2' })
+  h.emit('before_subagent_spawn', { agent: 'fusion-sidekick', parentToolCallId: 'c', itemIndex: 0 })
+  h.emit('tool_execution_end', {
+    toolCallId: 'c',
+    toolName: 'task',
+    result: { details: { async: { jobId: 'Worker' } } },
+  })
+  h.running.push({ type: 'task', agentId: 'Worker' })
+  roles.lead = 'magpie/lead2:high'
+  h.emit('context', { messages: [] })
+  await request(h)
+  expect(streamSimple).toHaveBeenLastCalledWith(
+    h.models[2],
+    expect.anything(),
+    expect.objectContaining({ model: h.models[2], reasoning: 'high', apiKey: 'key/magpie/lead2' }),
+  )
+
+  roles.lead = 'magpie/lead2:low'
+  h.emit('message_start', { message: { role: 'user' } })
+  await h.emit('before_agent_start', { systemPrompt: [] })
+  await request(h)
+  expect(streamSimple).toHaveBeenLastCalledWith(
+    h.models[2],
+    expect.anything(),
+    expect.objectContaining({ model: h.models[2], reasoning: 'low' }),
+  )
+
+  roles.lead = '@primary'
+  roles.primary = 'magpie/lead'
+  await h.emit('before_agent_start', { systemPrompt: [] })
+  roles.primary = 'magpie/lead2'
+  h.emit('context', { messages: [] })
+  await request(h)
+  expect(streamSimple).toHaveBeenLastCalledWith(
+    h.models[2],
+    expect.anything(),
+    expect.objectContaining({ model: h.models[2] }),
+  )
+})
+
+it('keeps unchanged context syncs from replacing the route and still rejects superseded auth', async () => {
+  const h = await start()
+  h.models.push({ provider: 'magpie', id: 'lead2' })
+  const auth = Promise.withResolvers<string>()
+  h.ctx.modelRegistry.getApiKey.mockReturnValueOnce(auth.promise)
+  const pending = request(h)
+  h.emit('context', { messages: [] })
+  h.emit('turn_start')
+  h.emit('context', { messages: [] })
+  auth.resolve('key/magpie/lead')
+  await pending
+  expect(streamSimple).toHaveBeenCalledTimes(1)
+
+  const staleAuth = Promise.withResolvers<string>()
+  h.ctx.modelRegistry.getApiKey.mockReturnValueOnce(staleAuth.promise)
+  const stale = request(h)
+  roles.lead = 'magpie/lead2:low'
+  h.emit('context', { messages: [] })
+  staleAuth.resolve('old-key')
+  await expect(stale).rejects.toThrow('Fusion')
+  expect(streamSimple).toHaveBeenCalledTimes(1)
+
+  await request(h)
+  expect(streamSimple).toHaveBeenLastCalledWith(
+    h.models[2],
+    expect.anything(),
+    expect.objectContaining({ model: h.models[2], reasoning: 'low' }),
+  )
+})
+
+it('lets an already issued Lead stream finish after the Lead changes', async () => {
+  const h = await start()
+  h.models.push({ provider: 'magpie', id: 'lead2' })
+  const gate = Promise.withResolvers<void>()
+  const done = Promise.withResolvers<void>()
+  const pushed: unknown[] = []
+  vi.mocked(createAssistantMessageEventStream).mockReturnValueOnce({
+    push: (event: unknown) => pushed.push(event),
+    end: done.resolve,
+    fail: done.reject,
+  } as unknown as ReturnType<typeof createAssistantMessageEventStream>)
+  vi.mocked(streamSimple).mockReturnValueOnce(
+    (async function* () {
+      await gate.promise
+      yield { type: 'start', partial: {} }
+    })() as unknown as ReturnType<typeof streamSimple>,
+  )
+  const issued = h.providers.get('fusion').streamSimple(h.auto, { messages: [] }, { sessionId: h.sessionId })
+  await vi.waitFor(() => expect(streamSimple).toHaveBeenCalledTimes(1))
+  roles.lead = 'magpie/lead2:low'
+  h.emit('context', { messages: [] })
+  gate.resolve()
+  await done.promise
+  expect(pushed).toHaveLength(1)
+  expect(issued).toBeDefined()
+})
+
+it('stops routing to the old Lead when the Lead becomes unavailable', async () => {
+  const h = await start()
+  roles.lead = 'missing/model'
+  h.emit('context', { messages: [] })
+  await expect(request(h)).rejects.toThrow('Fusion')
+  expect(streamSimple).not.toHaveBeenCalled()
+})
+
 it.each(['switch', 'shutdown', 'clear', 'model'])('rejects a pending request after %s', async (event) => {
   const h = await start()
   const auth = Promise.withResolvers<string>()

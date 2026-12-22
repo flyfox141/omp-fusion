@@ -50,7 +50,7 @@ While the checklist is open, Fusion reminds the worker to check progress on the 
 
 For an open main checklist, Fusion prompts the Lead to review verified progress when a worker or reviewer delivers results and after ten successful operations without a checklist update. Waiting and sending instructions do not count toward that interval.
 
-Unset roles fall back from `lead` to `task` and from `sidekick` to `smol`. Use `/fusion sidekick` to change just the worker before dispatch. Optional cache keepalive is off by default and limited to supported Magpie models. It can incur additional charges. A ping that reads less than 95% of the largest cached prefix seen in the round stops further pings for that round.
+Unset roles fall back from `lead` to `task` and from `sidekick` to `smol`. Use `/fusion sidekick` to change just the worker before dispatch. Changing the Lead or its effort applies to the next Lead request even while the Sidekick is busy; a changed Sidekick role is adopted once the running job stops. Optional cache keepalive is off by default and limited to supported Magpie models. It can incur additional charges. A ping that reads less than 95% of the largest cached prefix seen in the round stops further pings for that round.
 
 Use `/fusion ui` for display options, `/fusion usage` for session costs and `/fusion language zh` for Chinese. Run `/fusion off` to return to the Lead model.
 

@@ -163,6 +163,194 @@ it('uses resolved alias targets and drops stale guidance on switches', async () 
     expect(h.prompt()?.join(' ') ?? '').not.toContain('Fusion is enabled')
   }
 })
+it('updates the Lead while a pre-reserved dispatch keeps the Sidekick busy', async () => {
+  const h = setup()
+  h.models.push({ provider: 'magpie', id: 'lead2' })
+  await h.command()
+  h.spawn()
+  roles.lead = 'magpie/lead2:low'
+  h.emit('context', { messages: [] })
+  expect(
+    h.emit('before_subagent_spawn', { agent: 'fusion-sidekick', parentToolCallId: 'd', itemIndex: 0 })?.block,
+  ).toBe(true)
+  h.end({ async: { jobId: 'Builder' } })
+  expect(h.prompt().join(' ')).toContain('agent://Builder')
+  await h.cmd('fusion', 'status')
+  expect(h.ctx.ui.notify.mock.calls.at(-1)?.[0]).toContain('Lead magpie/lead2:low')
+})
+
+it('refreshes Lead and effort without clearing a busy partner, actual model or progress', async () => {
+  const h = setup()
+  h.models.push({ provider: 'magpie', id: 'lead2' })
+  await h.command()
+  const row = {
+    index: 0,
+    agent: 'fusion-sidekick',
+    id: 'Builder',
+    status: 'running',
+    resolvedModelIdentity: 'magpie/worker',
+  }
+  h.spawn()
+  h.end({ async: { jobId: 'Builder' }, progress: [row] })
+  h.running.push({ type: 'task', agentId: 'Builder' })
+  h.emit('tool_result', {
+    toolName: 'todo',
+    content: [],
+    isError: false,
+    details: { phases: [{ tasks: [{ status: 'pending' }] }] },
+  })
+  roles.lead = 'magpie/lead2:low'
+  h.emit('context', { messages: [] })
+  expect(h.projectWrite()?.block).toBe(true)
+  expect(h.spawn()?.block).toBe(true)
+  expect(h.prompt().join(' ')).toContain('agent://Builder')
+  expect(
+    h.emit('tool_result', {
+      toolName: 'wait',
+      input: {},
+      content: [],
+      isError: false,
+      details: { jobs: [{ type: 'task', status: 'completed' }] },
+    })?.additionalContext,
+  ).toContain('todo')
+  await h.cmd('fusion', 'status')
+  const status = h.ctx.ui.notify.mock.calls.at(-1)?.[0] as string
+  expect(status).toContain('Lead magpie/lead2:low')
+  expect(status).toContain('ID Builder')
+  expect(status).toContain('Actual magpie/worker')
+})
+
+it('applies a new Lead with the current Sidekick while busy and adopts a new Sidekick when idle', async () => {
+  const h = setup()
+  h.models.push({ provider: 'magpie', id: 'lead2' }, { provider: 'magpie', id: 'worker2' })
+  await h.command()
+  h.spawn()
+  h.end({ async: { jobId: 'Builder' } })
+  h.running.push({ type: 'task', agentId: 'Builder' })
+  roles.lead = 'magpie/lead2:low'
+  roles.sidekick = 'magpie/worker2:high'
+  h.emit('context', { messages: [] })
+  expect(h.prompt().join(' ')).toContain('agent://Builder')
+  expect(h.spawn()?.block).toBe(true)
+  await h.cmd('fusion', 'status')
+  const status = h.ctx.ui.notify.mock.calls.at(-1)?.[0] as string
+  expect(status).toContain('Lead magpie/lead2:low')
+  expect(status).toContain('Sidekick magpie/worker')
+  expect(status).not.toContain('worker2')
+  expect(status).toContain('ID Builder')
+  h.running.length = 0
+  h.emit('context', { messages: [] })
+  expect(h.prompt().join(' ')).not.toContain('agent://Builder')
+  expect(h.spawn()?.model).toEqual(['magpie/worker2:high'])
+})
+
+it('cancels a deferred Sidekick change when the role returns to the running worker', async () => {
+  const h = setup()
+  h.models.push({ provider: 'magpie', id: 'lead2' }, { provider: 'magpie', id: 'worker2' })
+  await h.command()
+  h.spawn()
+  h.end({ async: { jobId: 'Builder' } })
+  h.running.push({ type: 'task', agentId: 'Builder' })
+  roles.lead = 'magpie/lead2:low'
+  roles.sidekick = 'magpie/worker2:high'
+  h.emit('context', { messages: [] })
+  expect(h.spawn()?.block).toBe(true)
+  roles.sidekick = 'magpie/worker'
+  h.emit('context', { messages: [] })
+  h.running.length = 0
+  h.emit('context', { messages: [] })
+  expect(h.prompt().join(' ')).toContain('agent://Builder')
+  expect(h.spawn()?.model).toEqual(['magpie/worker'])
+})
+
+it('keeps a busy Sidekick protected when the Lead becomes unavailable', async () => {
+  const h = setup()
+  await h.command()
+  h.spawn()
+  h.end({ async: { jobId: 'Builder' } })
+  h.running.push({ type: 'task', agentId: 'Builder' })
+  roles.lead = 'missing/model'
+  h.emit('context', { messages: [] })
+  expect(h.projectWrite()?.block).toBe(true)
+  expect(h.projectWrite()?.reason).toContain('Sidekick is working')
+  expect(h.spawn()?.block).toBe(true)
+  expect(h.prompt()).toBeUndefined()
+  await h.cmd('fusion', 'status')
+  expect(h.ctx.ui.notify.mock.calls.at(-1)?.[0]).toContain('ID Builder')
+  roles.lead = 'magpie/lead'
+  h.emit('context', { messages: [] })
+  expect(h.prompt().join(' ')).toContain('agent://Builder')
+})
+
+it('invalidates a pending setup menu when the Lead changes externally', async () => {
+  const h = setup()
+  h.models.push({ provider: 'magpie', id: 'lead2' })
+  await h.command()
+  h.ctx.ui.select.mockClear()
+  let choose!: (value: string | undefined) => void
+  h.ctx.ui.select.mockImplementationOnce(
+    () => new Promise<string | undefined>((resolve) => (choose = resolve)),
+  )
+  const pending = h.cmd('fusion', 'setup')
+  await Promise.resolve()
+  roles.lead = 'magpie/lead2'
+  h.emit('context', { messages: [] })
+  choose('magpie/lead')
+  await pending
+  expect(roles.lead).toBe('magpie/lead2')
+  expect(h.ctx.ui.select).toHaveBeenCalledTimes(1)
+})
+
+it('refreshes an alias Lead target on a context-only request', async () => {
+  const h = setup()
+  h.models.push({ provider: 'magpie', id: 'lead2' })
+  Object.assign(h.models.at(-1)!, { contextWindow: 300000 })
+  roles.lead = '@primary'
+  roles.primary = 'magpie/lead'
+  await h.command()
+  expect(h.providers.get('fusion').models[0].contextWindow).toBe(200000)
+  roles.primary = 'magpie/lead2'
+  h.emit('context', { messages: [] })
+  expect(h.providers.get('fusion').models[0].contextWindow).toBe(300000)
+})
+
+it('allows a busy Lead-only setup change when the Sidekick choice is unchanged', async () => {
+  const h = setup()
+  h.models.push({ provider: 'magpie', id: 'lead2' })
+  await h.command()
+  h.spawn()
+  h.end({ async: { jobId: 'Builder' } })
+  h.running.push({ type: 'task', agentId: 'Builder' })
+  h.ctx.ui.select.mockResolvedValueOnce('magpie/lead2').mockResolvedValueOnce('magpie/worker')
+  await h.cmd('fusion', 'setup')
+  expect(roles.lead).toBe('magpie/lead2')
+  expect(roles.sidekick).toBe('magpie/worker')
+  expect(h.ctx.ui.notify.mock.calls.at(-1)?.[1]).toBe('info')
+  await h.cmd('fusion', 'status')
+  expect(h.ctx.ui.notify.mock.calls.at(-1)?.[0]).toContain('ID Builder')
+  h.ctx.ui.select.mockResolvedValueOnce('magpie/lead2').mockResolvedValueOnce('magpie/lead')
+  await h.cmd('fusion', 'setup')
+  expect(roles.sidekick).toBe('magpie/worker')
+  expect(h.ctx.ui.notify.mock.calls.at(-1)?.[1]).toBe('warning')
+})
+
+it('preserves an aliased Sidekick selection when setup changes only the Lead', async () => {
+  const h = setup()
+  h.models.push({ provider: 'magpie', id: 'lead2' })
+  roles.lead = 'magpie/lead'
+  roles.sidekick = '@glm'
+  roles.glm = 'magpie/worker'
+  await h.enter()
+  h.spawn()
+  h.end({ async: { jobId: 'Builder' } })
+  h.running.push({ type: 'task', agentId: 'Builder' })
+  h.ctx.ui.select.mockResolvedValueOnce('magpie/lead2').mockResolvedValueOnce('magpie/worker')
+  await h.cmd('fusion', 'setup')
+  expect(roles.lead).toBe('magpie/lead2')
+  expect(roles.sidekick).toBe('@glm')
+  expect(h.ctx.ui.notify.mock.calls.at(-1)?.[1]).toBe('info')
+})
+
 function setup() {
   const h = host()
   fusion(h.pi)
