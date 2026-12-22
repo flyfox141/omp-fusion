@@ -48,7 +48,7 @@ After resuming, the Lead uses current tools and results to assess permissions. I
 
 While the checklist is open, Fusion reminds the worker to check progress on the first command after edits or after ten successful operations without an update. Reminders never check items off, wake the Lead or block delivery.
 
-For an open main checklist, Fusion prompts the Lead to review verified progress when a worker or reviewer delivers results and after ten successful operations without a checklist update. Waiting and sending instructions do not count toward that interval.
+For an open main checklist, Fusion prompts the Lead to review verified progress when a worker or reviewer delivers results and after ten successful operations without a checklist update. Waiting and sending instructions do not count toward that interval, and a new user message restarts the count.
 
 Unset roles fall back from `lead` to `task` and from `sidekick` to `smol`. Use `/fusion sidekick` to change just the worker before dispatch. Changing the Lead or its effort applies to the next Lead request even while the Sidekick is busy; a changed Sidekick role is adopted once the running job stops. Optional cache keepalive is off by default and limited to supported Magpie models. It can incur additional charges. A ping that reads less than 95% of the largest cached prefix seen in the round stops further pings for that round.
 

@@ -424,6 +424,27 @@ it('checks open Lead todos on delivery without counting waits, errors, dispatch 
   expect(wait('completed')).toBeUndefined()
 })
 
+it('restarts the Lead todo reminder count on each new user message', async () => {
+  const h = setup()
+  await h.command()
+  const read = () =>
+    h.emit('tool_result', { toolName: 'read', details: {}, isError: false, input: {}, content: [] })
+  h.emit('tool_result', {
+    toolName: 'todo',
+    details: { phases: [{ tasks: [{ status: 'pending' }] }] },
+    isError: false,
+    input: {},
+    content: [],
+  })
+  for (let i = 0; i < 9; i++) expect(read()).toBeUndefined()
+  h.emit('message_start', { message: { role: 'user' } })
+  for (let i = 0; i < 9; i++) expect(read()).toBeUndefined()
+  expect(read()?.additionalContext).toContain('todo')
+  for (let i = 0; i < 9; i++) expect(read()).toBeUndefined()
+  h.emit('message_start', { message: { role: 'custom', customType: 'async-result' } })
+  expect(read()?.additionalContext).toContain('todo')
+})
+
 it('restores open native milestones only for a Fusion Lead on the current branch', async () => {
   const h = setup()
   await h.command()

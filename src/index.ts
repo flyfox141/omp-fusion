@@ -220,6 +220,7 @@ export default function fusion(pi: ExtensionAPI): void {
     if (ctx.agent.kind === 'main' && message.role === 'user') {
       remind = true
       redirected = false
+      leadCalls = 0
     }
   })
   pi.on('turn_start', () => {
